@@ -639,11 +639,17 @@ before `listen` binds」—— 与 `--public-url` 无关，`:0` 让 OS 挑的端
 
 **窗口显示的地址来自宿主发布的文件**（`restart/url-<port>.txt`，内容 `pid=` + `url=`）：
 重启后的宿主是隐藏拉起的，`dsh web: <url>` 那行输出没人接，用户手上再没有任何可用地址。
+
+**地址有两个来源、一条判据**（宿主 0.2.3 换过接口，两条线互斥，
+见 [HOST-CONTRACTS](HOST-CONTRACTS.md) §2.8）：0.2.3 起发 `webserver/entry-url` 事件收候选，
+0.2.2 问 `connection.authenticatedUrl(root)`；两边的产物过**同一条**判据 ——
+同源、同路径、恰好一个非空 `token`。老来源的产物也过尺子，所以它一并变严谨了。
+
 窗口按 `pid=` **门控**（只有等于当前绑定的宿主才显示），所以旧文件天然失效 ——
-印一个过期 token 比不印更坏（它看起来权威、点开是 401）。这条通道的代价是
-**launch token 会短暂落盘**（宿主自己的 token 本是进程内生成、从不落盘），
-缓解与回收见 `src/lib/stop-url.ts` 的文件头。窗口路径由它已拿到的 `-PidFile` 推出，
-所以作业文件与两个 VBS shim 都不用改。
+印一个过期 token 比不印更坏（它看起来权威、点开是 401）。**回收分两头**：宿主 dispose 时
+把内容改写成 `pid=0`；而宿主被关窗杀掉时走不到 dispose，那份残留由**窗口**删掉
+（宿主 `ctx.fs` 没有删除能力，判据见 `assets/stop-window.ps1` 的 `Read-PublishedUrl`）。
+这条通道的代价是 **launch token 会短暂落盘**（宿主自己的 token 本是进程内生成、从不落盘）。
 
 **落地形态 = 静态资产 + 一个作业文件**（动态值不再拼进脚本）：
 

@@ -86,6 +86,31 @@ describe('assets · 静态资产（取代运行期拼脚本）', () => {
     )
   })
 
+  it('停止窗口回收**死 pid** 的地址残留，且只在「不是本窗口的宿主」那一支里删', () => {
+    // 2026-11-29 真机：宿主被关窗杀掉时走不到 dispose，会留下 `pid=<死 pid>` 的地址文件 ——
+    // 里面的 token 明文永远不会再失效，因为宿主 `ctx.fs` 没有删除能力（`task-32` 实测）。
+    // 删除权只能在窗口这一侧，而判据必须同时满足两条，否则会误删正在换代的地址：
+    //   ① 发布者不是本窗口绑定的宿主；② 那个发布者**已经不在**。
+    const text = readAsset('assets/stop-window.ps1')
+
+    expect(text, '没有回收分支').toContain('Remove-Item -LiteralPath $UrlFile')
+    // ② 的守卫必须在删除之前 —— 活着的发布者只说明窗口还没重新绑定（它每秒重绑）。
+    const guard = text.indexOf(
+      'if (-not (Get-Process -Id $publisher -ErrorAction SilentlyContinue))',
+    )
+    const remove = text.indexOf('Remove-Item -LiteralPath $UrlFile')
+    expect(guard, '缺少「发布者已死」的守卫').toBeGreaterThan(-1)
+    expect(guard, '守卫必须在删除之前').toBeLessThan(remove)
+    // ① 的位置：整段回收必须落在 `$publisher -ne $bound` 那一支里。
+    const mismatch = text.indexOf('if ($publisher -ne $bound) {')
+    expect(mismatch, '回收分支不在「不是本窗口宿主」那一支里').toBeGreaterThan(-1)
+    expect(mismatch, '回收落在了不匹配分支之外').toBeLessThan(guard)
+    // 正向：绑定的宿主对得上时直接返回地址，一个字节都不动。
+    expect(
+      text.slice(text.indexOf('  return $address'), text.indexOf('function Format-Url')),
+    ).not.toContain('Remove-Item')
+  })
+
   it('停止窗口能对「第二次收编」重新起一个 job（而不是一辈子只绑一个）', () => {
     // 2026-10-18 真机缺陷：一个 job 句柄的层级由**第一次收编**决定，之后来自另一条
     // job 树的宿主永远加不进去（win32 5）。窗口本来就要跨重启存活，于是第二个宿主

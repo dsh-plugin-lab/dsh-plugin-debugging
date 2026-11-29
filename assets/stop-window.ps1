@@ -361,7 +361,8 @@ $script:lastPanel = ''
   The file names the pid that published it, and only a match against the host this window
   actually controls is accepted. That is what stops a leftover file from a previous run
   from being shown: an expired token looks authoritative and answers 401, which is worse
-  than showing nothing.
+  than showing nothing. A leftover whose publisher is gone is deleted here as well: the
+  host has no delete call, so reclaiming one is this window's job.
 #>
 function Read-PublishedUrl {
   if ($bound -eq 0) { return '' }
@@ -377,7 +378,15 @@ function Read-PublishedUrl {
     if ($line -like 'pid=*') { [void][int]::TryParse($line.Substring(4).Trim(), [ref] $publisher) }
     elseif ($line -like 'url=*') { $address = $line.Substring(4).Trim() }
   }
-  if ($publisher -ne $bound) { return '' }
+  if ($publisher -ne $bound) {
+    # Not the host this window controls. If that publisher is gone, nobody will read this
+    # copy again - take the token off the disk. A live publisher only means this window has
+    # not re-bound yet, so never delete in that case.
+    if (-not (Get-Process -Id $publisher -ErrorAction SilentlyContinue)) {
+      Remove-Item -LiteralPath $UrlFile -Force -ErrorAction SilentlyContinue
+    }
+    return ''
+  }
   return $address
 }
 
