@@ -2,8 +2,8 @@
 /**
  * 声明面检查：只读 `package.json` 的声明区间 + 问 npm，回答「我们声明的范围还罩不罩得住」。
  *
- * 判据：**声明的区间必须能覆盖我们告诉用户去装的那条线**（README 的「版本兼容」章节点名的那条
- * dist-tag 线，本文件用 TRACKED_LINE 记着）。覆盖不到就是红。
+ * 判据：**声明的区间必须能覆盖我们告诉用户去装的每一条线**（README 的「版本兼容」章节点名的那些
+ * dist-tag 线，本文件用 TRACKED_LINES 记着）。任何一条覆盖不到就是红。
  *
  * 为什么单独成一步：它只读文件与 registry，几十秒出结果；与「换到那条线上还构不构得出来」
  * 是两件事，混在一起会互相遮蔽。所以本脚本**不装任何依赖**，只问 npm。
@@ -15,7 +15,7 @@
  * 于是「那条线的版本在不在列表里」就是精确判定。
  *
  * 用法：
- *   node scripts/check-declaration.mjs                 # 用 TRACKED_LINE
+ *   node scripts/check-declaration.mjs                 # 判 TRACKED_LINES 里的全部线
  *   node scripts/check-declaration.mjs --line next     # 换一条线判
  *
  * 退出码：0 = 声明罩得住 / 1 = 有罩不住的 / 2 = 用法或前置条件缺失（网络、npm 找不到）
@@ -29,15 +29,6 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
- * 我们告诉用户去装的那条 dist-tag 线。README 的「版本兼容」章节与它对齐。
- * 这是一条**线名**不是版本号 —— 会漂的是版本，现查即可，所以不写在这里。
- *
- * **2026-10-01 从 `alpha` 换到 `next`**：`next` 就是 RC 线（npm 上**没有 `rc` 这个 tag**，
- * RC 版本全挂在 `next` 上）。换线的连带面见 `.agents/notes/2026-10-01-track-rc-line.md`。
- */
-export const TRACKED_LINE = 'next'
-
-/**
  * 巡检要判的**全部目标线**：声明面承诺了哪几族，这里就得判哪几族。
  *
  * 为什么不是只判一条：只判其中一条等于「声明了却没验」—— 别的族烂掉也没有任何判据会红，
@@ -47,9 +38,22 @@ export const TRACKED_LINE = 'next'
  * 收窄到只承诺 `next` 指向的那一族。这里跟着收窄 —— 改族要同批改三处：
  * `package.json` 的 `engines.dsh`、本文件的 `TRACKED_LINES`、`.github/workflows/compat.yml` 的矩阵。
  *
+ * **2026-11-29 回到两族**：取地址那件事在 0.2.3 换了接口（事件取代服务方法），插件两条线都支持，
+ * 声明面写的是两段并集。**一条区间 ≠ 一条 dist-tag 线**：并集横跨 `next`（0.2.2）与 `alpha`
+ * （0.2.3）两个 tag，所以两条 tag 各跑一条腿 —— 承诺几条线，就验几条线。
+ *
  * @type {{ line: string, kind: 'tag' | 'prefix' }[]}
  */
-export const TRACKED_LINES = [{ line: 'next', kind: 'tag' }]
+export const TRACKED_LINES = [
+  { line: 'next', kind: 'tag' },
+  { line: 'alpha', kind: 'tag' },
+]
+
+/**
+ * 主承诺线（`TRACKED_LINES` 的第一条），给只认一条线的调用方用（`report-compat-failure.mjs`
+ * 的 `--line` 默认值）。**派生成分，不另写一个字面量** —— 两份写法迟早会给出不同结论。
+ */
+export const TRACKED_LINE = TRACKED_LINES[0].line
 
 /** 声明面里的宿主本体：`engines.dsh` 描述的就是它。 */
 const HOST_PACKAGE = '@deepseek-ai/dsh'
@@ -287,7 +291,7 @@ function parseLine(argv) {
   return line
 }
 
-/** 只有被当命令跑时才执行；被 import 时只暴露 TRACKED_LINE。 */
+/** 只有被当命令跑时才执行；被 import 时只暴露 TRACKED_LINES / TRACKED_LINE。 */
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const argv = process.argv.slice(2)
   if (argv.includes('--help') || argv.includes('-h')) usageError('')

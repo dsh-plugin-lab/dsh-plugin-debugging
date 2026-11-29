@@ -349,6 +349,18 @@ notice 真落进发起者会话。那份 marker 由**工具壳**写（四道闸 
 
 **桌面端为什么仍然「能重启」**：执行者是 **Electron 壳自己**（K5 那三条路径），不是插件。所以本仓的做法是**如实拒绝**（拒绝码 `no-relaunch-route`，见 [SHAPE.md](SHAPE.md) §6.1），并把「人能做什么」写成一句话交给用户（退出 App 再启动）—— 不把人指向一个不存在的工具动作。
 
+### 2.8 带 token 的入口地址：0.2.3 换了通道（2026-11-29）
+
+**这一节只回答一件事**：一个进程「自己那个带 launch token 的 Web 地址」从哪儿取。停窗用它，宿主自己的设置页也用它。
+
+| # | 事实 | 证据（文件 + 检索串） | 分级 |
+|---|---|---|---|
+| T1 | **0.2.3 起走事件**：`webserver/entry-url(baseUrl, entries)` 收集 `WebEntryUrl`（`label` / `url` / `open`），token 由 `dsh-host-authentication-token` 往 `entries` 里 push 一条；宿主**自己读回去**也是发同一个事件（`tokenLoginUrl()`，判据 = 同源、同路径、恰好一个非空 `token`） | `dsh-host-webserver/lib/types/index.d.ts` 的 `WebEntryUrl` 与 `'webserver/entry-url'`；`dsh-host-authentication-token/lib/index.js` 的 `ctx.on("webserver/entry-url"`；`dsh-client-remote-connection/lib/index.js` 的 `tokenLoginUrl(` | `[已核]` |
+| T2 | ⚠️ **0.2.2 只有方法、没有事件**：那时带 token 的地址由 `connection.authenticatedUrl(base)` 给出（`HostConnectionService` 上的委派方法），`webserver/entry-url` **零命中**；`dsh-host-authentication-token` 这个包在 npm 上**最早就是 0.2.3-alpha.1** | 逐版解包**已发布 tarball**（0.2.2-rc.5 / 0.2.3-alpha.1）检索 `authenticatedUrl` · `webserver/entry-url`；`npm view @deepseek-ai/dsh-host-authentication-token versions` | `[已核]` |
+| T3 | ⚠️ **两条线互斥，且兼容门看不出这个差别**：0.2.3 的 `connection` 服务上 `authenticatedUrl` **零命中**；而宿主判 `engines.dsh` 用 `semver.satisfies(v, range, { includePrerelease: true })`，于是 `^0.2.2-rc.3` 在**宿主侧**接受 0.2.3-alpha.3，npm 自己的 peer 解析却**只**匹配 0.2.2-rc.3…rc.5 —— 同一份声明，两个结论 | `dsh-client-connection/lib/index.js` 的 `super(ctx, "connection")` 与成员面；`dsh-app-boot/lib/index.js` 的 `includePrerelease: true`；对照读数 `npm view '@deepseek-ai/dsh@^0.2.2-rc.3' version` | `[已核]` |
+
+**后果**：本仓的取地址因此是**一把尺子、两个来源**（`src/lib/stop-url.ts`）—— 事件优先、方法兜底，两个来源的产物过同一条判据。只留一个来源，就必然在另一条线上静默失效：症状是停窗写「还没有地址」，而**没有任何一处报错**（2026-11-29 真机缺陷）。
+
 ---
 
 ## 3. 生态约定：`package.json` 的 `dsh.hotReload`
