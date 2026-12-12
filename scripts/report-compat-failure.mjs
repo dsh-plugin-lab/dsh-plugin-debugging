@@ -23,7 +23,7 @@
 import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { TRACKED_LINE } from './check-declaration.mjs'
+import { TRACKED_LINE, targetFor } from './check-declaration.mjs'
 
 /** 跟踪 issue 的固定标题：判重就靠它逐字相等。 */
 const ISSUE_TITLE = 'Fix weekly compatibility patrol failure'
@@ -45,7 +45,8 @@ const LABEL_DESCRIPTION =
 const CRITERION = {
   declaration:
     'The ranges declared in `package.json` — `engines.dsh` and every `@deepseek-ai/dsh-*` edge — must ' +
-    'cover the version the tracked dist-tag line points at. A range that cannot install the version on the ' +
+    'cover the version the tracked line points at (a dist-tag, or a version prefix for the host lines that ' +
+    'no dist-tag points at any more). A range that cannot install the version on the ' +
     'line is red even when the installed code happens to work: the manifest is what an installer obeys.',
   swap:
     'Swapping the `@deepseek-ai/dsh-*` ranges onto the line must still typecheck and pass the full test ' +
@@ -58,7 +59,8 @@ const CRITERION = {
 const RECOVERY = {
   declaration:
     'Update the declared ranges in `package.json` to a version you actually tested, or move the tracked ' +
-    'line. The tracked line is the one the README version-compatibility section names.',
+    'line. Which lines are tracked is `TRACKED_LINES` in `scripts/check-declaration.mjs` — the single place ' +
+    'that answers "how many host lines do we promise, and how many do we check".',
   swap:
     'Read the failing line in the run log. Which line is mandatory is still undecided on purpose: a red line ' +
     'is recorded, never blocking. The decision and its recovery conditions live in ' +
@@ -68,7 +70,7 @@ const RECOVERY = {
 const LINES = ['alpha', 'next', 'latest']
 const CHECKS = Object.keys(CRITERION)
 const USAGE = `usage:
-  node scripts/report-compat-failure.mjs --check <${CHECKS.join('|')}> --step <step name> [--line <${LINES.join('|')}>] [--detail <text>] [--dry-run]
+  node scripts/report-compat-failure.mjs --check <${CHECKS.join('|')}> --step <step name> [--line <${LINES.join('|')}|a version prefix such as 0.2.2-rc>] [--detail <text>] [--dry-run]
 
 exit codes: 0 = recorded / 1 = could not record / 2 = usage or precondition error`
 
@@ -229,7 +231,9 @@ function parseArgs(argv) {
   const step = value('--step')
   if (step === undefined) usageError('--step is required')
   const line = value('--line') ?? TRACKED_LINE
-  if (!LINES.includes(line)) usageError(`unknown dist-tag: ${line}`)
+  // 与 check-declaration.mjs 接受**同一组**线：巡检矩阵里没有 dist-tag 指向的老族是按版本前缀传进来的
+  // （如 `0.2.2-rc`）。这里若只认 dist-tag，报失败那一步会红在一句用法错误上，把真实缺陷盖住。
+  if (targetFor(line) === undefined) usageError(`unknown line: ${line}`)
   return { check, line, step, detail: value('--detail'), dryRun: argv.includes('--dry-run') }
 }
 

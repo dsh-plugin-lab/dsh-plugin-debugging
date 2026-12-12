@@ -11,7 +11,7 @@
 
 由 [.github/workflows/compat.yml](../.github/workflows/compat.yml) 每周驱动，只在 schedule / dispatch 跑（看的是**上游**动没动，不是这次提交）：
 
-- `check-declaration.mjs` —— 只读 `package.json` + 问 npm：声明的区间还罩不罩得住 README 指给用户的那条线（`--line` 可换线判）。不装依赖，几十秒出结果。
+- `check-declaration.mjs` —— 只读 `package.json` + 问 npm：声明的区间还罩不罩得住**声明面承诺的每一条宿主线**（哪几条由该文件的 `TRACKED_LINES` 一处说了算；有 dist-tag 指向的按 tag 判，没有 tag 指向的老族按**版本前缀**判，`--line` 两种都收）。不装依赖，几十秒出结果。
 - `compat-swap.mjs` —— 真的换线、真的装、回头核对**实际装到了哪个版本**（`verify` 不是陪衬：安装会假绿）。收窄成单族靠 `--only`，测完不提交。
 - `report-compat-failure.mjs` —— 承诺线红了就开 / 更新一条固定标题的跟踪 issue（幂等，不每周刷一条）。
 

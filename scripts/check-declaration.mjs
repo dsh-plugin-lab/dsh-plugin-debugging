@@ -2,8 +2,8 @@
 /**
  * 声明面检查：只读 `package.json` 的声明区间 + 问 npm，回答「我们声明的范围还罩不罩得住」。
  *
- * 判据：**声明的区间必须能覆盖我们告诉用户去装的每一条线**（README 的「版本兼容」章节点名的那些
- * dist-tag 线，本文件用 TRACKED_LINES 记着）。任何一条覆盖不到就是红。
+ * 判据：**声明的区间必须能覆盖声明面承诺的每一条宿主线**（哪几条由本文件的 `TRACKED_LINES`
+ * 记着；有 dist-tag 指向的按 tag 定位，没有 tag 指向的老族按版本前缀定位）。任何一条覆盖不到就是红。
  *
  * 为什么单独成一步：它只读文件与 registry，几十秒出结果；与「换到那条线上还构不构得出来」
  * 是两件事，混在一起会互相遮蔽。所以本脚本**不装任何依赖**，只问 npm。
@@ -15,8 +15,9 @@
  * 于是「那条线的版本在不在列表里」就是精确判定。
  *
  * 用法：
- *   node scripts/check-declaration.mjs                 # 判 TRACKED_LINES 里的全部线
- *   node scripts/check-declaration.mjs --line next     # 换一条线判
+ *   node scripts/check-declaration.mjs                       # 判 TRACKED_LINES 里的全部线
+ *   node scripts/check-declaration.mjs --line next           # 只判一条 dist-tag 线
+ *   node scripts/check-declaration.mjs --line 0.2.2-rc       # 只判一条版本前缀线
  *
  * 退出码：0 = 声明罩得住 / 1 = 有罩不住的 / 2 = 用法或前置条件缺失（网络、npm 找不到）
  *
@@ -38,15 +39,26 @@ import { fileURLToPath } from 'node:url'
  * 收窄到只承诺 `next` 指向的那一族。这里跟着收窄 —— 改族要同批改三处：
  * `package.json` 的 `engines.dsh`、本文件的 `TRACKED_LINES`、`.github/workflows/compat.yml` 的矩阵。
  *
- * **2026-11-29 回到两族**：取地址那件事在 0.2.3 换了接口（事件取代服务方法），插件两条线都支持，
- * 声明面写的是两段并集。**一条区间 ≠ 一条 dist-tag 线**：并集横跨 `next`（0.2.2）与 `alpha`
- * （0.2.3）两个 tag，所以两条 tag 各跑一条腿 —— 承诺几条线，就验几条线。
+ * **2026-11-29 回到两族**：取地址那件事在 0.2.3 换了接口（事件取代服务方法），插件两条线都支持。
+ *
+ * **2026-12-13 扩到三族，于是这里分成两种腿**：声明面现在承诺三条互斥的宿主线
+ * （0.2.2 / 0.2.3 / 0.3.0），而 registry 上**只有 `next` 与 `alpha` 两个 tag**，
+ * 且它们现在**都指向 0.3.0 线** —— 老两族**没有任何 tag 指向**。所以老两族只能按
+ * **版本前缀**定位（`kind: 'prefix'`），0.3.0 族仍按 tag 判。承诺几条线就验几条线：
+ * 「承诺了却不验」正是本仓 2026-11-13 那条提交否掉的形态。
+ *
+ * 为什么 `alpha` 那条 tag 腿留着：它就是**最早的一颗 0.3.0 预发布**（`0.3.0-alpha.1`），
+ * 而把第三族写成 caret `^0.3.0-rc.1` 的唯一症状正是**丢掉这个版本** —— 这条腿是那类改动的现场守卫。
+ *
+ * `next` 排在最前面是因为 `TRACKED_LINE` 由它派生（只认一条线的调用方拿它当默认值）。
  *
  * @type {{ line: string, kind: 'tag' | 'prefix' }[]}
  */
 export const TRACKED_LINES = [
   { line: 'next', kind: 'tag' },
   { line: 'alpha', kind: 'tag' },
+  { line: '0.2.2-rc', kind: 'prefix' },
+  { line: '0.2.3-alpha', kind: 'prefix' },
 ]
 
 /**
@@ -67,9 +79,33 @@ const MANIFEST_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies']
 /** 用于上下文对照的三条线。 */
 const LINES = ['alpha', 'next', 'latest']
 
+/**
+ * 版本前缀的形态：以 `<major>.<minor>.<patch>` 起头，可带一段预发布标签（如 `0.2.2-rc`）。
+ *
+ * 为什么允许它：声明面承诺的族里，老族**没有任何 dist-tag 指向**（见 `TRACKED_LINES` 的说明），
+ * 只能按版本前缀定位。判得太松会把笔误读成「这条线查不到」（退出码 2），判得太紧就把老族挡在外面。
+ */
+const VERSION_PREFIX_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+
+/**
+ * 把 `--line` 的值解析成一条目标线；既不是 dist-tag 也不是版本前缀时返回 `undefined`。
+ *
+ * 导出给 `report-compat-failure.mjs` 用：两条命令接受**同一组**线，否则巡检矩阵能传进来的值
+ * 会被报失败那一步当成用法错误拒掉（红在一句 `unknown dist-tag` 上，而不是红在真实缺陷上）。
+ *
+ * @param line - 命令行给的线。
+ * @returns 目标线，或 `undefined`。
+ */
+export function targetFor(line) {
+  if (LINES.includes(line)) return { line, kind: 'tag' }
+  if (VERSION_PREFIX_PATTERN.test(line)) return { line, kind: 'prefix' }
+  return undefined
+}
+
 const USAGE = `usage:
-  node scripts/check-declaration.mjs                 # judge every declared line (${TRACKED_LINES.map((target) => target.line).join(' / ')})
-  node scripts/check-declaration.mjs --line next     # judge one dist-tag line only
+  node scripts/check-declaration.mjs                        # judge every declared line (${TRACKED_LINES.map((target) => target.line).join(' / ')})
+  node scripts/check-declaration.mjs --line next            # judge one dist-tag line only
+  node scripts/check-declaration.mjs --line 0.2.2-rc        # judge one version-prefix line only
 
 exit codes: 0 = every declared range covers every target line / 1 = it does not / 2 = usage or precondition error`
 
@@ -182,6 +218,10 @@ async function publishedVersions(name) {
  * 把一条「目标线」解析成某个包在该线上的版本。
  *   - dist-tag：读该 tag 指向的版本；
  *   - 版本前缀：取该前缀下**最高的**已发布版本（没有 dist-tag 指向那些族）。
+ *
+ * 排序按**数字感知**比较，不按字符串比较：前缀族的尾段是数字（`rc.3` / `rc.10`），
+ * 字典序会把 `rc.10` 排在 `rc.3` 之前，于是「取最后一个」会静默取到比较小的那个版本 ——
+ * 那条腿就变成了在验一个不是该族最高的版本，看着绿、其实没验到最危险的那个。
  * @param name - 包名。
  * @param target - 目标线。
  * @returns 版本；取不到时抛错（声明了那条线却拿不到版本，是前置条件问题，不是「罩不住」）。
@@ -193,7 +233,9 @@ async function resolveTargetVersion(name, target) {
     return version
   }
   const versions = await publishedVersions(name)
-  const matching = versions.filter((version) => version.startsWith(target.line)).sort()
+  const matching = versions
+    .filter((version) => version.startsWith(target.line))
+    .sort((left, right) => left.localeCompare(right, 'en', { numeric: true }))
   if (matching.length === 0)
     throw new Error(`${name} has no published version starting with ${target.line}`)
   return matching[matching.length - 1]
@@ -201,7 +243,7 @@ async function resolveTargetVersion(name, target) {
 
 /**
  * 跑一次检查。
- * @param only - 只判这一条 dist-tag 线（`--line`）；省略时判 `TRACKED_LINES` 里的全部目标线。
+ * @param only - 只判这一条目标线（`--line`）；省略时判 `TRACKED_LINES` 里的全部目标线。
  * @returns 进程退出码。
  */
 async function check(only) {
@@ -209,7 +251,7 @@ async function check(only) {
   const decls = declarations(manifest)
   if (decls.length === 0) throw new Error('package.json declares no dsh compatibility range at all')
 
-  const targets = only === undefined ? TRACKED_LINES : [{ line: only, kind: 'tag' }]
+  const targets = only === undefined ? TRACKED_LINES : [only]
   console.log(
     `[INFO] target lines: ${targets.map((target) => `${target.line} (${target.kind})`).join(' / ')}`,
   )
@@ -226,6 +268,13 @@ async function check(only) {
   for (const target of targets) {
     const lineVersions = new Map()
     for (const name of names) lineVersions.set(name, await resolveTargetVersion(name, target))
+
+    // 自证：这条腿判的到底是哪个版本。否则「绿」与「这条腿其实没解到任何版本」长得一样，
+    // 而报告里也答不出「三族各覆盖了哪个版本」。
+    const resolved = [...new Set(lineVersions.values())].sort()
+    console.log(
+      `[INFO] line ${target.line} (${target.kind}) resolves to ${resolved.join(' / ')} for ${names.length} declared packages`,
+    )
 
     const uncovered = []
     for (const entry of decls) {
@@ -280,15 +329,17 @@ const versionsCache = new Map()
 /**
  * 解析 `--line`：省略时返回 `undefined`（判全部目标线）。
  * @param argv - 命令行参数。
- * @returns 要判的 dist-tag 线，或 `undefined`。
+ * @returns 要判的目标线（dist-tag 或版本前缀），或 `undefined`。
  */
 function parseLine(argv) {
   const index = argv.indexOf('--line')
   if (index === -1) return undefined
   const line = argv[index + 1]
-  if (!line) usageError('--line needs a dist-tag after it')
-  if (!LINES.includes(line)) usageError(`unknown dist-tag: ${line}`)
-  return line
+  if (!line) usageError('--line needs a dist-tag or a version prefix after it')
+  const target = targetFor(line)
+  if (target === undefined)
+    usageError(`unknown line: ${line} (expected a dist-tag or a version prefix such as 0.2.2-rc)`)
+  return target
 }
 
 /** 只有被当命令跑时才执行；被 import 时只暴露 TRACKED_LINES / TRACKED_LINE。 */
