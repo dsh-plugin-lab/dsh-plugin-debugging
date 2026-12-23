@@ -3,8 +3,8 @@
  * 失败可见：把 compat 巡检的红变成**一条固定标题的跟踪 issue**。
  *
  * 为什么要它：两条线是刻意的「只记录不阻断」（决策记录见
- * .agents/notes/2026-09-17-compat-lines-advisory.md），于是「不阻断」必须由
- * 「失败可见」来配平 —— 否则红就是丢进日志里没人看。定时任务的失败邮件只发给
+ * `.agents/notes/`，历史里没有 2026-09-17 那篇；现行口径见 docs/PUBLISHING.md 的「兼容性声明面与巡检」），
+ * 于是「不阻断」必须由「失败可见」来配平 —— 否则红就是丢进日志里没人看。定时任务的失败邮件只发给
  * 最后改过 cron 的人，不能当主通知。
  *
  * 为什么不重复开：按固定标题找现存 issue，有就追加一条评论（已在别处说明过的不再重复），
@@ -62,9 +62,10 @@ const RECOVERY = {
     'line. Which lines are tracked is `TRACKED_LINES` in `scripts/check-declaration.mjs` — the single place ' +
     'that answers "how many host lines do we promise, and how many do we check".',
   swap:
-    'Read the failing line in the run log. Which line is mandatory is still undecided on purpose: a red line ' +
-    'is recorded, never blocking. The decision and its recovery conditions live in ' +
-    '`.agents/notes/2026-09-17-compat-lines-advisory.md`.',
+    'Read the failing line in the run log. Which lines block a PR is still undecided on purpose: ' +
+    'only the stable line is blocking in the compat matrix today; the rest are recorded, never blocking. ' +
+    'The criterion and recovery live in `docs/PUBLISHING.md` ("兼容性声明面与巡检") and the ' +
+    '`.github/workflows/compat.yml` matrix.',
 }
 
 const LINES = ['alpha', 'next', 'latest']
@@ -102,7 +103,7 @@ export function issueBody(input) {
     '',
     recovery,
     '',
-    `Dispatch after pushing: \`gh workflow run compat.yml\`. See docs/PUBLISHING.md (compatibility) for where these ` +
+    `Dispatch after pushing: \`gh workflow run compat.yml\`. See docs/PUBLISHING.md ("兼容性声明面与巡检") for where these ` +
       'criterion texts are documented.',
     '',
     'This issue is updated in place: a repeat of the same failure adds no comment.',

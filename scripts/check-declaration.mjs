@@ -41,14 +41,16 @@ import { fileURLToPath } from 'node:url'
  *
  * **2026-11-29 回到两族**：取地址那件事在 0.2.3 换了接口（事件取代服务方法），插件两条线都支持。
  *
- * **2026-12-13 扩到三族，于是这里分成两种腿**：声明面现在承诺三条互斥的宿主线
- * （0.2.2 / 0.2.3 / 0.3.0），而 registry 上**只有 `next` 与 `alpha` 两个 tag**，
- * 且它们现在**都指向 0.3.0 线** —— 老两族**没有任何 tag 指向**。所以老两族只能按
- * **版本前缀**定位（`kind: 'prefix'`），0.3.0 族仍按 tag 判。承诺几条线就验几条线：
- * 「承诺了却不验」正是本仓 2026-11-13 那条提交否掉的形态。
+ * **2026-12-13 扩到三族；2026-12-23 扩到四族（0.2.2 / 0.2.3 / 0.3.0 / 0.4.0）**：
+ * 声明面现在承诺四条互斥的宿主线。registry 上**只有 `next` 与 `alpha` 两个 tag**，
+ * 且它们会随发布漂移（`alpha` 当前指向 0.4.0-alpha.1、`next` 指向 0.3.0-rc.5）——
+ * 老族**没有任何 tag 指向可靠地守着**。所以承诺的每一族都按**版本前缀**定位
+ * （`kind: 'prefix'`），`next` / `alpha` 两个 tag 腿只作上下文对照保留。
  *
- * 为什么 `alpha` 那条 tag 腿留着：它就是**最早的一颗 0.3.0 预发布**（`0.3.0-alpha.1`），
- * 而把第三族写成 caret `^0.3.0-rc.1` 的唯一症状正是**丢掉这个版本** —— 这条腿是那类改动的现场守卫。
+ * 为什么还要显式加 `0.3.0-alpha` 与 `0.4.0-alpha` 两条前缀腿：原先靠 `alpha` tag 守的
+ * 「最早一颗 0.3.0 预发布（0.3.0-alpha.1）不能被 caret 漏掉」在 tag 漂到 0.4 后失效了；
+ * 0.4.0-alpha 同理不能靠 `alpha` tag（会再漂）。承诺几条线就验几条线：
+ * 「承诺了却不验」正是本仓 2026-11-13 那条提交否掉的形态。
  *
  * `next` 排在最前面是因为 `TRACKED_LINE` 由它派生（只认一条线的调用方拿它当默认值）。
  *
@@ -59,6 +61,8 @@ export const TRACKED_LINES = [
   { line: 'alpha', kind: 'tag' },
   { line: '0.2.2-rc', kind: 'prefix' },
   { line: '0.2.3-alpha', kind: 'prefix' },
+  { line: '0.3.0-alpha', kind: 'prefix' },
+  { line: '0.4.0-alpha', kind: 'prefix' },
 ]
 
 /**
@@ -270,7 +274,7 @@ async function check(only) {
     for (const name of names) lineVersions.set(name, await resolveTargetVersion(name, target))
 
     // 自证：这条腿判的到底是哪个版本。否则「绿」与「这条腿其实没解到任何版本」长得一样，
-    // 而报告里也答不出「三族各覆盖了哪个版本」。
+    // 而报告里也答不出「每条腿各覆盖了哪个版本」。
     const resolved = [...new Set(lineVersions.values())].sort()
     console.log(
       `[INFO] line ${target.line} (${target.kind}) resolves to ${resolved.join(' / ')} for ${names.length} declared packages`,

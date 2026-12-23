@@ -27,9 +27,15 @@ import { join } from 'node:path'
 /**
  * 只换这一撮。
  * `@deepseek-ai/cordis` 与 `@deepseek-ai/schemastery` 不带 `dsh-` 前缀，
- * 天然落在替换面之外 —— 它们的 next 线比 latest 还旧，换过去等于降级。
+ * 天然落在替换面之外（`check` / `verify` 的受管名只含 `@deepseek-ai/dsh-*`）。
+ * 它们写在 `devDependencies` 里的那一份由 {@link applyCompanions} 按目标宿主版本
+ * `dependencies` 里声明的区间一起钉 —— 0.4 线需要 alpha.3、0.3 线需要稳定版；
+ * 只换 `dsh-*` 会让旧族腿混装「旧族宿主包 + 新族伴随包」而红（2026-12-23 裁决，见函数注释）。
  */
 const PREFIX = '@deepseek-ai/dsh-'
+
+/** npm registry 的 HTTP 根（读伴随区间只读，不装东西）。 */
+const REGISTRY = 'https://registry.npmjs.org/'
 
 /**
  * 宿主本体：它在 `engines.dsh` 里，不在任何依赖段。
@@ -120,6 +126,75 @@ function swapTargetFamily(families, version) {
   return { families: next, changed: true }
 }
 
+/**
+ * 从 npm registry 读一个包的**全部已发布版本**（packument）；其中每个版本的 `dependencies`
+ * 用来读宿主点名的伴随包区间。用 `install-v1+json`：比完整 packument 小得多。
+ */
+async function packument(name) {
+  const response = await fetch(`${REGISTRY}${encodeURIComponent(name)}`, {
+    headers: { accept: 'application/vnd.npm.install-v1+json' },
+  })
+  if (!response.ok)
+    throw new Error(`registry 查 ${name} 回了 ${response.status}（HTTP ${response.status}）`)
+  return response.json()
+}
+
+/**
+ * 从 registry 读宿主本体某个版本的 `dependencies` 里点名的**伴随包**（非 `dsh-` 前缀的
+ * `@deepseek-ai/*`）。区间**从宿主自己的清单里读**，不在脚本里写死版本号：0.4 线点名
+ * cordis `~4.2.2-alpha.3` / schemastery `~3.20.2-alpha.3`，0.3 线点名的是稳定线。
+ * @param pkg - 宿主 `@deepseek-ai/dsh` 的 packument。
+ * @param hostVersion - 目标宿主版本。
+ * @returns 伴随包名 → 宿主声明的区间。
+ */
+function hostCompanionRanges(pkg, hostVersion) {
+  const dependencies = pkg.versions?.[hostVersion]?.dependencies ?? {}
+  const ranges = {}
+  for (const [name, range] of Object.entries(dependencies)) {
+    if (typeof range !== 'string') continue
+    if (!name.startsWith('@deepseek-ai/') || name.startsWith(PREFIX)) continue
+    ranges[name] = range
+  }
+  return ranges
+}
+
+/**
+ * 把 `devDependencies` 里伴随包的区间改写成目标宿主 `dependencies` 给的区间。
+ *
+ * 为什么必须改 dev 而不只换 `dsh-*`（2026-12-23 裁决，实测）：dev 里伴随包是本仓验证
+ * 那条线的单值（cordis / schemastery 钉在新族）；`dsh-*` 换回旧族时若伴随仍钉新族，
+ * 会混装「旧族宿主包 + 新族伴随包」（例如 0.3 宿主包配 4.2.2-alpha.3 的 cordis，
+ * 缺旧族对应的接口）而 typecheck 红。所以伴随 dev 必须跟随**目标宿主自己声明的**区间。
+ *
+ * 只动 `devDependencies`；**peer 不动**（peer 是跨宿主线的兼容承诺、写的是并集）；
+ * 宿主没点名的包（如 pi-ai）原样不动；区间形状认不出就不动（别悄悄写进一个坏区间）。
+ * 抽成纯函数是为了让 {@link selftest} 能离线执行。
+ * @param manifest - 待改写的 package.json（就地修改）。
+ * @param companionRanges - 宿主 dependencies 给的伴随包区间。
+ * @returns 实际改写的处数。
+ */
+function applyCompanions(manifest, companionRanges) {
+  let touched = 0
+  const dev = manifest.devDependencies
+  if (!dev || !companionRanges) return 0
+  for (const [name, range] of Object.entries(companionRanges)) {
+    // 只在 dev 里的非 `dsh-` 官方伴随包才跟宿主走；pi-ai 等第三方包不动。
+    if (!name.startsWith('@deepseek-ai/') || name.startsWith(PREFIX)) continue
+    if (!(name in dev) || dev[name] === range) continue
+    try {
+      parseFamilies(range)
+    } catch {
+      continue
+    }
+    console.log(
+      `devDependencies: ${name} ${dev[name]} -> ${range}（跟随目标宿主 @deepseek-ai/dsh 声明）`,
+    )
+    dev[name] = range
+    touched += 1
+  }
+  return touched
+}
+
 /** 从族列表里删掉下限版本以 `prefix` 开头的那一族（`--drop`）。找不到不报错（幂等）。 */
 function dropFamily(families, prefix) {
   const kept = families.filter((family) => !family.version.startsWith(prefix))
@@ -157,6 +232,7 @@ const USAGE = `用法：
 
 const tagsCache = new Map()
 const versionsCache = new Map()
+const packuments = new Map()
 
 /** 从 npm registry 读一个包的 dist-tags。用 HTTP 而不是 `npm view`：不依赖 shell，也更快。 */
 async function distTags(name) {
@@ -174,14 +250,11 @@ async function distTags(name) {
 /** 读一个包的全部已发布版本号。 */
 async function publishedVersions(name) {
   if (versionsCache.has(name)) return versionsCache.get(name)
-  const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(name)}`, {
-    headers: { accept: 'application/vnd.npm.install-v1+json' },
-  })
-  if (!response.ok) throw new Error(`registry 查 ${name} 回了 ${response.status}`)
-  const body = await response.json()
-  const versions = Object.keys(body.versions ?? {})
-  versionsCache.set(name, versions)
-  return versions
+  const body = await packument(name)
+  const versions = body.versions ?? {}
+  versionsCache.set(name, Object.keys(versions))
+  packuments.set(name, body)
+  return Object.keys(versions)
 }
 
 /**
@@ -285,9 +358,10 @@ async function check() {
  * @param hostVersion - 宿主本体在目标线上的版本；用于换 `engines.dsh`。
  * @param dropPrefix - 要显式删掉的族前缀（`--drop`），无则undefined。
  * @param onlyPrefix - 要**只保留**的族前缀（`--only`，测低族时临时收窄），无则 undefined。
+ * @param companionRanges - 目标宿主 `dependencies` 里点名的伴随包区间（只改伴随 dev）。
  * @returns 实际改写的处数（0 = 已经是目标线）。
  */
-function applyPlan(manifest, plan, hostVersion, dropPrefix, onlyPrefix) {
+function applyPlan(manifest, plan, hostVersion, dropPrefix, onlyPrefix, companionRanges) {
   let touched = 0
 
   /**
@@ -349,6 +423,9 @@ function applyPlan(manifest, plan, hostVersion, dropPrefix, onlyPrefix) {
     manifest.engines.dsh = host.next
     touched += 1
   }
+
+  // 伴随包：只改 dev（跟随目标宿主 dependencies 声明的区间）；peer 并集不动。
+  touched += applyCompanions(manifest, companionRanges)
   return touched
 }
 
@@ -380,7 +457,15 @@ async function swap(line, dropPrefix, onlyPrefix) {
     throw new Error(`宿主本体 ${HOST_PACKAGE} 在 ${line} 线上没有版本（engines.dsh 无从换起）`)
   }
 
-  const touched = applyPlan(manifest, plan, hostVersion, dropPrefix, onlyPrefix)
+  // 读目标宿主自己声明的伴随包区间（cordis / schemastery / cordis-plugin-loader …）。
+  // 读不到就停下：静默跳过会混装「旧族宿主包 + 新族伴随包」，红得莫名其妙。
+  await publishedVersions(HOST_PACKAGE)
+  const companionRanges = hostCompanionRanges(packuments.get(HOST_PACKAGE), hostVersion)
+  if (Object.keys(companionRanges).length === 0) {
+    throw new Error(`${HOST_PACKAGE}@${hostVersion} 的 dependencies 里没有伴随包 —— 无从钉 dev`)
+  }
+
+  const touched = applyPlan(manifest, plan, hostVersion, dropPrefix, onlyPrefix, companionRanges)
 
   if (touched === 0) {
     console.log(`已经是 ${line} 线的版本，package.json 未改动。`)
@@ -503,7 +588,8 @@ async function verify(line) {
 /**
  * 换版保形的自检表。
  *
- * 它是可执行的断言，不是散文：`test/compat-swap.test.ts` 跑这个子命令并要求退出码 0。
+ * 它是可执行的断言，不是散文：手动跑 `node scripts/compat-swap.mjs selftest`，退出码须为 0
+ * （此前注释说由 `test/compat-swap.test.ts` 跑，该文件并不存在，2026-12-23 更正）。
  * 为什么值得单独有：`swap` 会改 package.json，而它曾经无条件写回 `^` ——
  * 那样的错在**每周巡检**里才发作一次，等看见 diff 时形状早就漂了。
  * @returns 0 = 全部符合预期；1 = 有不符合的。
@@ -642,6 +728,96 @@ function selftest() {
     failed += 1
   } else {
     console.log('PASS  --only 0.1.7 收窄成单族（>=0.1.7-rc.2 <0.1.8-0，两边同改）')
+    passes += 1
+  }
+
+  const companionSample = {
+    engines: {
+      dsh: '>=0.2.2-rc.3 <0.2.3-0 || >=0.3.0-0 <0.4.0-0 || >=0.4.0-0 <0.5.0-0',
+      node: '>=20',
+    },
+    peerDependencies: {
+      '@deepseek-ai/cordis': '^4.1.0 || ~4.2.2-alpha.3',
+      '@deepseek-ai/schemastery': '^3.19.0 || ~3.20.2-alpha.3',
+      '@deepseek-ai/dsh-tools': '>=0.2.2-rc.3 <0.2.3-0 || >=0.3.0-0 <0.4.0-0 || >=0.4.0-0 <0.5.0-0',
+    },
+    devDependencies: {
+      '@deepseek-ai/cordis': '~4.2.2-alpha.3',
+      '@deepseek-ai/schemastery': '~3.20.2-alpha.3',
+      '@deepseek-ai/dsh-tools': '>=0.2.2-rc.3 <0.2.3-0 || >=0.3.0-0 <0.4.0-0 || >=0.4.0-0 <0.5.0-0',
+    },
+  }
+  // 目标是 0.3.0-rc.5：宿主 dsh@0.3.0-rc.5 的 dependencies 里伴随包是稳定线（实测 registry）。
+  const companionRanges = {
+    '@deepseek-ai/cordis': '~4.2.1',
+    '@deepseek-ai/cordis-plugin-include': '~1.2.1',
+    '@deepseek-ai/cordis-plugin-loader': '~1.2.1',
+    '@deepseek-ai/cordis-plugin-timer': '~1.3.1',
+    '@deepseek-ai/schemastery': '~3.20.1',
+  }
+  const companionTouched = applyPlan(
+    companionSample,
+    [{ name: '@deepseek-ai/dsh-tools', version: '0.3.0-rc.5' }],
+    '0.3.0-rc.5',
+    undefined,
+    '0.3.0',
+    companionRanges,
+  )
+  const companionOk =
+    // 3 处受管声明（peer dsh-tools + dev dsh-tools + engines.dsh；--only 收窄成单族）
+    // + 2 处伴随 dev（cordis / schemastery；其余三个只在宿主 dependencies 里、不在本仓 dev，不动）
+    companionTouched === 5 &&
+    companionSample.devDependencies['@deepseek-ai/cordis'] === '~4.2.1' &&
+    companionSample.devDependencies['@deepseek-ai/schemastery'] === '~3.20.1' &&
+    // peer 并集一律不动
+    companionSample.peerDependencies['@deepseek-ai/cordis'] === '^4.1.0 || ~4.2.2-alpha.3' &&
+    companionSample.peerDependencies['@deepseek-ai/schemastery'] === '^3.19.0 || ~3.20.2-alpha.3' &&
+    companionSample.devDependencies['@deepseek-ai/dsh-tools'] === '>=0.3.0-rc.5 <0.4.0-0'
+  // 幂等：已经是那一版时伴随不再改写。
+  const companionAgain = applyPlan(
+    companionSample,
+    [{ name: '@deepseek-ai/dsh-tools', version: '0.3.0-rc.5' }],
+    '0.3.0-rc.5',
+    undefined,
+    '0.3.0',
+    companionRanges,
+  )
+  if (!companionOk || companionAgain !== 0) {
+    console.log(
+      `FAIL  伴随 dev 没有跟随目标宿主声明钉齐（改了 ${companionTouched} 处，再跑 ${companionAgain} 处）：${JSON.stringify(companionSample)}`,
+    )
+    failed += 1
+  } else {
+    console.log(
+      `PASS  伴随 dev 跟随目标宿主声明（cordis ${companionSample.devDependencies['@deepseek-ai/cordis']} / schemastery ${companionSample.devDependencies['@deepseek-ai/schemastery']}），peer 并集不动`,
+    )
+    passes += 1
+  }
+
+  // 反向控制：伴随 dev 区间本身不在并集里时仍会被改写（swap 不看 peer 并集，只看宿主声明）。
+  // 且 peer/dev 红线里的「dev 被 peer 并集某一族满足」由 redlines.test.ts 的 A1 守卫；
+  // 这里守卫的是 applyCompanions 只碰 dev、不碰 peer，且宿主没点名的包不动。
+  const untouchedSample = {
+    devDependencies: {
+      '@deepseek-ai/cordis': '~4.2.2-alpha.3',
+      '@earendil-works/pi-ai': '^1.11.0',
+    },
+    peerDependencies: { '@deepseek-ai/cordis': '^4.1.0 || ~4.2.2-alpha.3' },
+  }
+  const untouchedTouched = applyCompanions(untouchedSample, {
+    '@deepseek-ai/cordis': '~4.2.1',
+    '@earendil-works/pi-ai': '^2.0.0',
+  })
+  if (
+    untouchedTouched !== 1 ||
+    untouchedSample.devDependencies['@deepseek-ai/cordis'] !== '~4.2.1' ||
+    untouchedSample.devDependencies['@earendil-works/pi-ai'] !== '^1.11.0' ||
+    untouchedSample.peerDependencies['@deepseek-ai/cordis'] !== '^4.1.0 || ~4.2.2-alpha.3'
+  ) {
+    console.log(`FAIL  applyCompanions 改错面：${JSON.stringify(untouchedSample)}`)
+    failed += 1
+  } else {
+    console.log('PASS  applyCompanions 只改 dev 里被宿主点名的伴随包；peer 与 pi-ai 不动')
     passes += 1
   }
 

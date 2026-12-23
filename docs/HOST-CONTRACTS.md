@@ -33,6 +33,7 @@
 ⚠️ **锚点已经落后于本机安装树**（那一份又往前走了；现查 `…\node_modules\@deepseek-ai\dsh\package.json`）。
 **锚点本身不动**：它记的是「下面每条事实**是在哪一份宿主上核的**」—— 换成新版本号等于宣称下面每条都复核过，而那件事**没有发生**。
 ⇒ **本节的结论只对锚点那一份成立**；在更新的那一份上引用之前，按本文给的检索串重核一遍。
+📌 **0.4.0-alpha.1（2026-12-23）只核过一部分面**：升级指南涉及的宿主面与本仓鸭子类型依赖的宿主内部面（结论以 [AGENTS.md](../AGENTS.md) 活跃坑与本次 0.10.0 的提交信息为准）；本文其余各条仍是锚点那一份的读数，**别当成 0.4 上复核过**。
 ⚠️ **一处例外**：§2.7「桌面载体」那一节的 `[已核]` 读的是 **harness 源码检出**、**装好的桌面应用 `app.asar`** 与 **`@deepseek-ai/dsh-base` 的发布产物**、`[已实测]` 是本机 CLI 读数 —— 它们**不锚在这里**，那一节自带真源与检索串（桌面应用自带一份运行时，版本可能与安装树不同）。
 
 ---
@@ -299,7 +300,7 @@ notice 真落进发起者会话。那份 marker 由**工具壳**写（四道闸 
 | # | 事实 | 证据（文件 + 检索串） | 分级 |
 |---|---|---|---|
 | E1 | **`AppExit` 是 `dsh-cmdline` 导出的文档化 Context 扩展**：`declare module '@deepseek-ai/cordis' { interface Context { appExit?: AppExit } }` —— 与 `cmdlineArgs` / `appReady` 并列，注释写明「provided by a launcher **before the tree mounts**」 | `dsh-cmdline/lib/types/index.d.ts` 的 `interface AppExit` / `declare module '@deepseek-ai/cordis'` | `[已核]` |
-| E2 | **签名与语义**：`AppExit = (code: number) => void`，原话 **"Request exit once the tree has been disposed"** ⇒ **先 dispose 插件树、再退出**（这就是「优雅退出」，不是硬杀） | 同文件 `:33-39` | `[已核]` |
+| E2 | **签名与语义**：`AppExit = (code: number) => void`，原话 **"Request exit once the tree has been disposed"** ⇒ **先 dispose 插件树、再退出**（这就是「优雅退出」，不是硬杀） | 同文件 `interface AppExit` 与上面的 JSDoc | `[已核]` |
 | E3 | **提供方是启动器**：`provideCmdline(ctx, host)` 里三行 —— `ctx.provide("cmdlineArgs", …)` / **`ctx.provide("appExit", host.exit)`** / `ctx.provide("appReady", …)` | `dsh-cmdline/lib/index.js` 的 `provideCmdline` | `[已核]` |
 | E4 | **`dsh web` 这条路径真的提供它**（决定性）：profile 启动器在 boot 回调里调 `provideCmdline(hostCtx, { args, **exit: (code) => void shutdown.shutdown(code)**, ready })` | `dsh/lib/profile-boot-*.js` 的 `provideCmdline(` 调用点；`dsh/lib/bin.js` 的 `dsh web` / `runProfile` | `[已核]` |
 | E5 | ⇒ **`exit` 不是空壳**：它接到启动器的 shutdown 控制器（`shutdown.shutdown(code)`） | 同上 | `[已核]` |
@@ -355,9 +356,9 @@ notice 真落进发起者会话。那份 marker 由**工具壳**写（四道闸 
 
 | # | 事实 | 证据（文件 + 检索串） | 分级 |
 |---|---|---|---|
-| T1 | **0.2.3 起走事件**：`webserver/entry-url(baseUrl, entries)` 收集 `WebEntryUrl`（`label` / `url` / `open`），token 由 `dsh-host-authentication-token` 往 `entries` 里 push 一条；宿主**自己读回去**也是发同一个事件（`tokenLoginUrl()`，判据 = 同源、同路径、恰好一个非空 `token`） | `dsh-host-webserver/lib/types/index.d.ts` 的 `WebEntryUrl` 与 `'webserver/entry-url'`；`dsh-host-authentication-token/lib/index.js` 的 `ctx.on("webserver/entry-url"`；`dsh-client-remote-connection/lib/index.js` 的 `tokenLoginUrl(` | `[已核]` |
-| T2 | ⚠️ **0.2.2 只有方法、没有事件**：那时带 token 的地址由 `connection.authenticatedUrl(base)` 给出（`HostConnectionService` 上的委派方法），`webserver/entry-url` **零命中**；`dsh-host-authentication-token` 这个包在 npm 上**最早就是 0.2.3-alpha.1** | 逐版解包**已发布 tarball**（0.2.2-rc.5 / 0.2.3-alpha.1）检索 `authenticatedUrl` · `webserver/entry-url`；`npm view @deepseek-ai/dsh-host-authentication-token versions` | `[已核]` |
-| T3 | ⚠️ **两条线互斥，且兼容门看不出这个差别**：0.2.3 的 `connection` 服务上 `authenticatedUrl` **零命中**；而宿主判 `engines.dsh` 用 `semver.satisfies(v, range, { includePrerelease: true })`，于是 `^0.2.2-rc.3` 在**宿主侧**接受 0.2.3-alpha.3，npm 自己的 peer 解析却**只**匹配 0.2.2-rc.3…rc.5 —— 同一份声明，两个结论 | `dsh-client-connection/lib/index.js` 的 `super(ctx, "connection")` 与成员面；`dsh-app-boot/lib/index.js` 的 `includePrerelease: true`；对照读数 `npm view '@deepseek-ai/dsh@^0.2.2-rc.3' version` | `[已核]` |
+| U1 | **0.2.3 起走事件**：`webserver/entry-url(baseUrl, entries)` 收集 `WebEntryUrl`（`label` / `url` / `open`），token 由 `dsh-host-authentication-token` 往 `entries` 里 push 一条；宿主**自己读回去**也是发同一个事件（`tokenLoginUrl()`，判据 = 同源、同路径、恰好一个非空 `token`） | `dsh-host-webserver/lib/types/index.d.ts` 的 `WebEntryUrl` 与 `'webserver/entry-url'`；`dsh-host-authentication-token/lib/index.js` 的 `ctx.on("webserver/entry-url"`；`dsh-client-remote-connection/lib/index.js` 的 `tokenLoginUrl(` | `[已核]` |
+| U2 | ⚠️ **0.2.2 只有方法、没有事件**：那时带 token 的地址由 `connection.authenticatedUrl(base)` 给出（`HostConnectionService` 上的委派方法），`webserver/entry-url` **零命中**；`dsh-host-authentication-token` 这个包在 npm 上**最早就是 0.2.3-alpha.1** | 逐版解包**已发布 tarball**（0.2.2-rc.5 / 0.2.3-alpha.1）检索 `authenticatedUrl` · `webserver/entry-url`；`npm view @deepseek-ai/dsh-host-authentication-token versions` | `[已核]` |
+| U3 | ⚠️ **两条线互斥，且兼容门看不出这个差别**：0.2.3 的 `connection` 服务上 `authenticatedUrl` **零命中**；而宿主判 `engines.dsh` 用 `semver.satisfies(v, range, { includePrerelease: true })`，于是 `^0.2.2-rc.3` 在**宿主侧**接受 0.2.3-alpha.3，npm 自己的 peer 解析却**只**匹配 0.2.2-rc.3…rc.5 —— 同一份声明，两个结论 | `dsh-client-connection/lib/index.js` 的 `super(ctx, "connection")` 与成员面；`dsh-app-boot/lib/index.js` 的 `includePrerelease: true`；对照读数 `npm view '@deepseek-ai/dsh@^0.2.2-rc.3' version` | `[已核]` |
 
 **后果**：本仓的取地址因此是**一把尺子、两个来源**（`src/lib/stop-url.ts`）—— 事件优先、方法兜底，两个来源的产物过同一条判据。只留一个来源，就必然在另一条线上静默失效：症状是停窗写「还没有地址」，而**没有任何一处报错**（2026-11-29 真机缺陷）。
 
@@ -378,6 +379,7 @@ notice 真落进发起者会话。那份 marker 由**工具壳**写（四道闸 
 - **真机实测**：隔离实例（`test/integration/` 的 bench 配方）与活宿主上跑出来的进程 / 端口 / 日志 / 句柄记录。
   原始报告是**中转站的传递物**（按中转站自己的规则，传递物**不许被文档链接**）：结论已全部归位到本文与 [ARCHITECTURE.md](ARCHITECTURE.md)，原文打包归档在工作区里（git 忽略，不进历史）。
 - **仍缺源码阅读**：`dsh-smart-restart`（`src/canary.ts` 与 `src/index.ts` 体量很大，含 canary 预检与 systemd 识别，与重启闸门相关）与 `dsh-hotswap` 托管区块的实现细节。
+⚠️ **本台账的 §0–§2 是 0.2.1-alpha.2 锚点上的读数**；0.4.0-alpha.1 上只复核过升级指南涉及的面与鸭子类型依赖的宿主内部面（见 [AGENTS.md](../AGENTS.md) 活跃坑与 0.10.0 提交信息），其余各条引用前按上面的检索串重核。
 - **§0 那一批的证据形态不同（如实标注）**：核的是**安装树里发布的产物 JS**，不是参考仓的 `.ts` 源码 ——
   `…\@deepseek-ai\dsh\node_modules\@deepseek-ai\{dsh-tools,dsh-util-values}\lib\index.js`。
   后果：**行号只对锚点那一份安装成立**，换宿主版本必须重核。

@@ -222,11 +222,17 @@ const packageJson = JSON.parse(readRepo('package.json')) as Manifest
  * （宿主自带 `semver@7.8.6` 实测：严格与 `includePrerelease` 两套语义下都是 false，10 个候选里
  * 只有这一个版本两套语义不一致）。写成 `>=0.3.0-0` 则两套语义都覆盖，且与前两族同形
  * （下界显式 + 上界带 `-0` 哨兵），`0.3.0` 正式版发布当天也不会翻红。
+ *
+ * **2026-12-23 扩到四族**（有意扩承诺，不是撤回上面任何一条）：0.4.0-alpha.1 实测不破坏
+ * （源码零改动；实装 `0.4.0-alpha.1` + cordis 4.2.2-alpha.3 + schemastery 3.20.2-alpha.3 后
+ * typecheck / build / 全量测试全过），所以保留旧三族并加第四族 `>=0.4.0-0 <0.5.0-0`，
+ * 形状仍与前几族一致（下界显式 + 上界 `-0` 哨兵）。
  */
 const PROMISED_FAMILIES = [
   '>=0.2.2-rc.3 <0.2.3-0',
   '>=0.2.3-alpha.1 <0.3.0-0',
   '>=0.3.0-0 <0.4.0-0',
+  '>=0.4.0-0 <0.5.0-0',
 ] as const
 
 // ── 文档里点名的包管理器命令，必须是本仓真有的脚本 ──────────────────────────
@@ -296,7 +302,106 @@ const DOC_COMMAND_FILES = [
 
 // ── A. 组织 Must-agree 档 ──────────────────────────────────────────────────
 
-/** A1 判据：每个官方包在 peer 与 dev 里必须**同值**。 */
+/**
+ * 最小 semver 区间判定（只支持本仓声明面用到的 `^` / `~` / `>=x <y` / 裸版本，可带预发布段），
+ * 用来判「伴随包的 dev 区间是否落在 peer 并集某一族的区间之内」。不引第三方 semver：
+ * 这里要判的形状固定，认不出的形状直接抛错（不静默通过）。
+ */
+type Semver = { parts: [number, number, number]; pre: (number | string)[] }
+
+function parseSemver(value: string): Semver {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(value.trim())
+  if (match === null) throw new Error(`不是能解析的版本号：${value}`)
+  const pre =
+    match[4] === undefined
+      ? []
+      : match[4].split('.').map((part) => (/^\d+$/.test(part) ? Number(part) : part))
+  return { parts: [Number(match[1]), Number(match[2]), Number(match[3])], pre }
+}
+
+function compareSemver(a: Semver, b: Semver): number {
+  for (let i = 0; i < 3; i++) {
+    if (a.parts[i] !== b.parts[i]) return a.parts[i] < b.parts[i] ? -1 : 1
+  }
+  if (a.pre.length === 0 && b.pre.length === 0) return 0
+  if (a.pre.length === 0) return 1 // 正式版 > 预发布
+  if (b.pre.length === 0) return -1
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+    const x = a.pre[i]
+    const y = b.pre[i]
+    if (x === undefined) return -1
+    if (y === undefined) return 1
+    if (x === y) continue
+    if (typeof x === 'number' && typeof y === 'number') return x < y ? -1 : 1
+    if (typeof x === 'number') return -1 // 数字 < 字符串
+    if (typeof y === 'number') return 1
+    return x < y ? -1 : 1
+  }
+  return 0
+}
+
+const sameTuple = (a: Semver, b: Semver) => a.parts.every((part, index) => part === b.parts[index])
+
+type Bounds = {
+  low: Semver
+  high: Semver | null
+  /** 区间允许预发布的前提：某个比较子上带了同元组的预发布标签。 */
+  prerelease: Semver | null
+}
+
+/** 把一条族展开成 `[low, high)`（支持 `^` / `~` / `>=x <y` / 裸版本）。 */
+function expandRange(text: string): Bounds {
+  const range = text.trim()
+  const shape = /^(>=)?\s*([^\s<]+)(?:\s+<\s*([^\s]+))?$/.exec(range)
+  if (shape === null) throw new Error(`认不出的区间形状：${range}`)
+  const lowText = shape[2]
+  if (shape[1] === '>=') {
+    const low = parseSemver(lowText)
+    if (shape[3] === undefined) throw new Error(`>= 区间缺少上界：${range}`)
+    const high = parseSemver(shape[3])
+    return { low, high, prerelease: low.pre.length > 0 ? low : null }
+  }
+  if (range.startsWith('^')) {
+    const low = parseSemver(range.slice(1))
+    const [major, minor, patch] = low.parts
+    const upper: [number, number, number] =
+      major > 0 ? [major + 1, 0, 0] : minor > 0 ? [0, minor + 1, 0] : [0, 0, patch + 1]
+    return { low, high: { parts: upper, pre: [] }, prerelease: low.pre.length > 0 ? low : null }
+  }
+  if (range.startsWith('~')) {
+    const low = parseSemver(range.slice(1))
+    return {
+      low,
+      high: { parts: [low.parts[0], low.parts[1] + 1, 0], pre: [] },
+      prerelease: low.pre.length > 0 ? low : null,
+    }
+  }
+  const exact = parseSemver(range)
+  return { low: exact, high: exact, prerelease: exact.pre.length > 0 ? exact : null }
+}
+
+/**
+ * `inner` 是否整体落在 `outer` 这样的一条族之内。
+ *
+ * 预发布规则按 npm 严格语义：`inner` 里出现预发布版本时，`outer` 必须有**同元组**的
+ * 预发布比较子才覆盖（`~4.2.2-alpha.3` 只被 `~4.2.2-alpha.3` 那一族覆盖，不被 `^4.1.0` 覆盖）。
+ */
+function withinRange(inner: string, outer: string): boolean {
+  if (inner.includes('||')) return false
+  const a = expandRange(inner)
+  const b = expandRange(outer)
+  if (compareSemver(a.low, b.low) < 0) return false
+  if (b.high !== null) {
+    if (a.high === null) return false
+    if (compareSemver(a.high, b.high) > 0) return false
+  }
+  if (a.low.pre.length > 0) {
+    if (b.prerelease === null || !sameTuple(a.low, b.prerelease)) return false
+  }
+  return true
+}
+
+/** A1 判据：官方包在 peer 与 dev 里必须同值；有意的例外见函数体里的注释。 */
 function judgePeerDevAgreement(pkg: Manifest): string[] {
   const peers = pkg.peerDependencies ?? {}
   const devs = pkg.devDependencies ?? {}
@@ -307,8 +412,38 @@ function judgePeerDevAgreement(pkg: Manifest): string[] {
       offenders.push(`${name} 只有 peer、没 dev（本地类型检查会挂）`)
       continue
     }
-    if (devs[name] !== range) {
-      offenders.push(`${name}：peer=${range} ≠ dev=${devs[name]}`)
+    if (name.startsWith('@deepseek-ai/dsh-')) {
+      if (devs[name] !== range) {
+        offenders.push(`${name}：peer=${range} ≠ dev=${devs[name]}`)
+      }
+      continue
+    }
+    // 有意的例外（非 dsh- 前缀的官方伴随包：cordis / schemastery / cordis-plugin-loader 等）：
+    // peer 是跨宿主线的兼容承诺（并集）；dev 是本仓验证的那条线。pnpm 对并集总选稳定版，
+    // 写并集就装不到 0.4 所需的 alpha 线。compat 换旧族时 `compat-swap.mjs` 会按目标宿主的
+    // `dependencies` 改写 dev（例如 0.3 族宿主点名 cordis `~4.2.1`），所以 dev 不要求逐字等于
+    // 某一个固定族，只要求**被 peer 并集里的某一族满足**（落在该族区间之内）；字面相等只对
+    // `@deepseek-ai/dsh-*` 要求。这不是放宽到不检查。
+    const families = range.split(' || ').map((family) => family.trim())
+    if (families.length < 2) {
+      offenders.push(`${name}：peer=${range} 不是并集（非 dsh- 官方包要写并集：旧族 || 新族）`)
+      continue
+    }
+    if (devs[name].includes('||')) {
+      offenders.push(`${name}：dev=${devs[name]} 必须是单值区间（不写并集）`)
+      continue
+    }
+    const satisfied = families.filter((family) => withinRange(devs[name], family))
+    if (satisfied.length === 0) {
+      offenders.push(`${name}：dev=${devs[name]} 不被 peer 并集任何一族满足（peer=${range}）`)
+    }
+  }
+  // 只在 dev 里的非 dsh- 官方伴随包（如 cordis-plugin-loader）：本仓验证的线，必须是单值。
+  for (const [name, range] of Object.entries(devs)) {
+    if (!name.startsWith('@deepseek-ai/') || name.startsWith('@deepseek-ai/dsh-')) continue
+    if (name in peers) continue
+    if (range.includes('||')) {
+      offenders.push(`${name}：dev=${range} 只在 dev 里，必须是单值区间（不写并集）`)
     }
   }
   return offenders
@@ -361,7 +496,7 @@ describe('B35 `check` 覆盖 CI 的每一步', () => {
   })
 })
 
-describe('A1 官方包的 peer 与 dev 版本逐条相等', () => {
+describe('A1 官方包的 peer 与 dev 版本对应（dsh-* 逐字相等；其余官方包 dev 被 peer 并集某一族满足）', () => {
   it('真实清单里没有漂开的官方包', () => {
     const offenders = judgePeerDevAgreement(packageJson)
     expect(offenders, describeOffenders('peer/dev 版本不一致', offenders)).toEqual([])
@@ -385,6 +520,59 @@ describe('A1 官方包的 peer 与 dev 版本逐条相等', () => {
       devDependencies: {},
     }
     expect(judgePeerDevAgreement(mutated)).toHaveLength(1)
+  })
+
+  it('判据可被否证：非 dsh- 官方伴随包 dev 不被 peer 并集任何一族满足会红', () => {
+    const mutated: Manifest = {
+      ...packageJson,
+      peerDependencies: { '@deepseek-ai/cordis': '^4.1.0 || ~4.2.2-alpha.3' },
+      devDependencies: { '@deepseek-ai/cordis': '~5.0.0' },
+    }
+    const offenders = judgePeerDevAgreement(mutated)
+    expect(offenders).toHaveLength(1)
+    expect(offenders[0]).toContain('@deepseek-ai/cordis')
+  })
+
+  it('判据可被否证：dev 是预发布且元组不同也不被另一族覆盖（~4.2.2-alpha.3 不被 ^4.1.0 覆盖）', () => {
+    const mutated: Manifest = {
+      ...packageJson,
+      peerDependencies: { '@deepseek-ai/cordis': '^4.1.0 || ~4.2.2-alpha.3' },
+      devDependencies: { '@deepseek-ai/cordis': '~4.3.0-alpha.1' },
+    }
+    const offenders = judgePeerDevAgreement(mutated)
+    expect(offenders).toHaveLength(1)
+    expect(offenders[0]).toContain('@deepseek-ai/cordis')
+  })
+
+  it('伴随包红线的正向用例：dev 落在 peer 并集旧族（compat 换旧族后的 ~4.2.1）或新族（~4.2.2-alpha.3）都算满足', () => {
+    expect(withinRange('~4.2.1', '^4.1.0')).toBe(true)
+    expect(withinRange('~4.2.2-alpha.3', '~4.2.2-alpha.3')).toBe(true)
+    expect(withinRange('~3.20.1', '^3.19.0')).toBe(true)
+    expect(withinRange('~4.2.1', '~4.2.2-alpha.3')).toBe(false)
+    expect(withinRange('^4.0.0', '^4.1.0')).toBe(false)
+    expect(withinRange('~4.2.2-alpha.3', '^4.1.0')).toBe(false)
+  })
+
+  it('判据可被否证：非 dsh- 官方包 peer 不写并集也会红（不是放宽到不检查）', () => {
+    const mutated: Manifest = {
+      ...packageJson,
+      peerDependencies: { '@deepseek-ai/cordis': '~4.2.2-alpha.3' },
+      devDependencies: { '@deepseek-ai/cordis': '~4.2.2-alpha.3' },
+    }
+    const offenders = judgePeerDevAgreement(mutated)
+    expect(offenders).toHaveLength(1)
+    expect(offenders[0]).toContain('@deepseek-ai/cordis')
+  })
+
+  it('判据可被否证：非 dsh- 官方包 dev 写成并集会红（dev 必须是单值区间）', () => {
+    const mutated: Manifest = {
+      ...packageJson,
+      peerDependencies: { '@deepseek-ai/cordis': '^4.1.0 || ~4.2.2-alpha.3' },
+      devDependencies: { '@deepseek-ai/cordis': '^4.1.0 || ~4.2.2-alpha.3' },
+    }
+    const offenders = judgePeerDevAgreement(mutated)
+    expect(offenders).toHaveLength(1)
+    expect(offenders[0]).toContain('@deepseek-ai/cordis')
   })
 })
 
@@ -786,7 +974,8 @@ function packageNameOf(specifier: string): string {
  * 于是**靠包管理器的 hoist 行为**才解析得到。迁 pnpm 后在默认（isolated）linker 下当场现形：
  * `tsc` 报 `TS2307: Cannot find module '@deepseek-ai/schemastery'`，4 个测试文件起不来。
  *
- * 为什么 A1 抓不住它：A1 管的是「**已经声明**的官方包在 peer 与 dev 里要同值」——
+ * 为什么 A1 抓不住它：A1 管的是「**已经声明**的官方包 peer 与 dev 要对得上」
+ * （`dsh-*` 逐字相等；非 `dsh-` 官方包 dev = peer 并集最后一族）——
  * **整个声明缺失**从它旁边直接走过去。这条补的正是那个缺口。
  */
 function judgeOfficialImportsDeclared(

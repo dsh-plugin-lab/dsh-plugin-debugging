@@ -272,3 +272,29 @@ npm pack --dry-run          # 看清单里有没有 lib/ 与 skills/
 → 修 → 定档发新版本 → 在 tag 说明里写清影响范围与升级动作。
 
 只有「发布后 72 小时内、且确认无人依赖」才考虑 unpublish；走这条例外要在提交信息里写明依据。
+
+## 兼容性声明面与巡检
+
+**对外承诺的宿主线写在 `package.json` 的 `engines.dsh`（以及每条 `@deepseek-ai/dsh-*` 的 peer / dev），
+判据与设置面只有两处**：红线 `test/redlines.test.ts` 的 `PROMISED_FAMILIES`（承诺哪几族），
+巡检脚本 `scripts/check-declaration.mjs` 的 `TRACKED_LINES`（验哪几条线）。这里不抄版本值，现查那两处。
+
+- **每周巡检**（[compat.yml](../.github/workflows/compat.yml)，只 schedule / dispatch）：
+  ① `declaration` job 只读 `package.json` + 问 npm，判「声明的区间还罩不罩得住承诺的每一条宿主线」；
+  ② `swap` job 按矩阵逐条腿把 `dsh-*` 换到该线重装，跑 typecheck / build / test；腿名、`--only` 收窄与
+  哪些腿 `blocking` 写在矩阵里（本仓只有 0.2.2 稳定线是阻断腿，其余记录不阻断）。
+  脚本分工见 [scripts/README.md](../scripts/README.md)。
+- **红了怎么办**：`declaration` 红 = 声明罩不住某条线的已发布版本（或某条线被上游挪动，例如 tag 漂走）
+  → 改 `package.json` 的区间并在那条线上实测，或由维护者裁定撤回一族（同时改 `PROMISED_FAMILIES`、
+  `TRACKED_LINES`、compat 矩阵、两份门面与文档）。`swap` 红 = 换到那条线后类型 / 测试 / `verify` 失败
+  → 看是不是该族坏了；**声明了却验不过就是缺陷**，别只加 `blocking: false` 了事。
+  非阻断腿也失败时，workflow 不写跟踪 issue；阻断腿（`matrix.blocking` 为真）失败会由
+  `scripts/report-compat-failure.mjs` 开 / 更新一条固定标题的跟踪 issue（标签 `compat`）。
+  记录不可在仓内归位时，失败现场就在该次 workflow run 的日志里。
+- **换线时伴随包怎么跟**：`@deepseek-ai/cordis`、`@deepseek-ai/schemastery` 等非 `dsh-` 官方包在
+  `peerDependencies` 里写并集（跨宿主线的兼容承诺），在 `devDependencies` 里钉本仓验证的那条线；
+  `compat-swap.mjs` 换旧族时会按**目标宿主自己的 `dependencies`** 改写这些 dev 区间（peer 不动），
+  否则旧族宿主包配新族伴随包会红。理由见红线 A1 旁与脚本注释。
+- **不改这些规则时的红线**：A1（`dsh-*` peer=dev 逐字相等；伴随包 dev 被 peer 并集某一族满足）、
+  A2（`engines.dsh` 与每条 `dsh-*` 区间逐字相同且等于 `PROMISED_FAMILIES` 并集）。
+  改了红线条目 / 族清单要三处同批：`PROMISED_FAMILIES`、`TRACKED_LINES`、compat 矩阵。

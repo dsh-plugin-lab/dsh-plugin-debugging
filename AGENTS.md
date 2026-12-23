@@ -6,7 +6,7 @@
 
 - 版本以 [package.json](package.json) 的 `version` 为准
 - **已发布到 npm**（当前版本见 [package.json](package.json)；`latest` 与 dist-tags 以 registry 为准）。**`0.2.0` 是第一个由 `release.yml` 发出的版本**（带 provenance）；`0.1.0` 是手动发的、**没有** provenance。SLSA 徽章的真实性判据是 [docs/PUBLISHING.md](docs/PUBLISHING.md) 的「provenance 要对具体版本查」那一条 —— 两份门面的徽章注释只留指针，不重述规则（一处一事实）。版本线与判例见 [docs/PUBLISHING.md](docs/PUBLISHING.md)
-- **能力面 = 1 个技能 + 8 个工具**：5 个只读（`dsh_check_effect_mode` / `dsh_diagnose_plugin_load` / `dsh_check_auth` / `dsh_dump_config` / **`dsh_list_instances`** —— 最后一个是 D′ 的**发现**工具：列本机活着的 DSH，**只给 authority（`host:port`）、给不出 `DSH_HOME`**）、**1 个写侧** `dsh_hot_reload`（已实现、已真机验证；算法与关键语义见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §5）、**1 个派生** `dsh_sign_cookie`（唯一会经手秘密的工具；**交付面是定位符** —— `name=value` 写进 `$DSH_HOME/<包名>/cookies/`、返回值里只有路径，**值从不进通道**）、**1 个行动** `dsh_restart`（四道闸 → 审批门 → 真拉起 → 退出宿主；**已实现**，且真机闭环已验两次：「工具壳写的 marker 被恢复半真消费」+ **「重启后立刻恢复」的时序**（2026-10-15，`103s`）。默认**关**：配置字段 `enableRestart`（`.volatile()` ⇒ 拨开即生效、不用重启），关着时**结构化拒绝**而**不是**不注册）。**目标形态与后续工具的归属见 [docs/SHAPE.md](docs/SHAPE.md)**
+- **能力面 = 1 个技能 + 8 个工具**：5 个只读（`dsh_check_effect_mode` / `dsh_diagnose_plugin_load` / `dsh_check_auth` / `dsh_dump_config` / **`dsh_list_instances`** —— 最后一个是 D′ 的**发现**工具：列本机活着的 DSH，**只给 authority（`host:port`）、给不出 `DSH_HOME`**）、**1 个写侧** `dsh_hot_reload`（已实现、已真机验证；算法与关键语义见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §5）、**1 个派生** `dsh_sign_cookie`（唯一会经手秘密的工具；**交付面是定位符** —— `name=value` 写进 `$DSH_HOME/<包名>/cookies/`、返回值里只有路径，**值从不进通道**）、**1 个行动** `dsh_restart`（四道闸 → 审批门 → 真拉起 → 退出宿主；**已实现**，真机已验「工具壳写的 marker 被恢复半真消费」，另有 103s 的端到端时序读数；「重启后立刻恢复」这个时序本身仍标 `[无法判定]`，见 [docs/HOST-CONTRACTS.md](docs/HOST-CONTRACTS.md) §2.4.1。默认**关**：配置字段 `enableRestart`（`.volatile()` ⇒ 拨开即生效、不用重启），关着时**结构化拒绝**而**不是**不注册）。**目标形态与后续工具的归属见 [docs/SHAPE.md](docs/SHAPE.md)**
   —— 工具清单以 [src/tools/index.ts](src/tools/index.ts) 的注册处为真源，红线 B9 钉住名字闭集。
 - **本仓是两个半边**：工具半边（`src/tools/`，都是代码）与技能半边（正文 + [src/skills/](src/skills/README.md) 的注册代码）。
   技能正文在 [skills/](skills/README.md)，它**是运行时载荷而不是文档** —— 同一目录下那两份双件才是文档，区别见那条目录的说明。
@@ -152,8 +152,8 @@ git diff --check
 ## 待办
 
 **已完成条目的完整证据已搬去** [.agents/notes/2026-10-15-completed-items-evidence.md](.agents/notes/2026-10-15-completed-items-evidence.md)
-（7 条：marker 恢复闭环、重启 verdict 落盘、客户端半边、非 Windows 端口识别、红线批 2b、测试助手收敛、两条复验残余）。
-**为什么搬**：那 7 条记的是「当时为什么」，而本文件**每个会话都注入** —— 规则层放叙事，等于每次会话都交一遍历史的上下文税。
+（8 条：marker 恢复闭环、重启 verdict 落盘、客户端半边、非 Windows 端口识别、红线批 2b、测试助手收敛、两条复验残余、`SKILL.md` 冻结决定）。
+**为什么搬**：那些条目记的是「当时为什么」，而本文件**每个会话都注入** —— 规则层放叙事，等于每次会话都交一遍历史的上下文税。
 
 **还开着的：**
 
@@ -164,12 +164,6 @@ git diff --check
       v1.1 可考虑让本仓某个工具报出「技能半边注册成了没有、几个 agent」，这样「注册了但没生效」不必靠 winner 反推。
 - [ ] **桌面载体上插件侧没有回归路线** —— `dsh_restart` 在那里只能**如实拒绝**（拒绝码 `no-relaunch-route`）：能重启它的只有 Electron 壳，而 Host↔壳的 IPC 是闭集、对页面的通道里没有 restart / relaunch。要让它真正可用，**得上游在闭集里加一条重启请求**（落地后本仓只多一个 `relaunchRouteFor` 取值 + 一条实现）。
       事实真源 → [docs/HOST-CONTRACTS.md](docs/HOST-CONTRACTS.md) §2.7；决策与被否掉的替代方案 → [.agents/notes/2026-10-16-desktop-carrier-decision.md](.agents/notes/2026-10-16-desktop-carrier-decision.md)。
-- [x] **`SKILL.md` 冻结**（维护者 2026-10-15 拍板）：技能正文**冻在 0.4.0 那一版**，不再跟着插件演化。
-      理由是收益判断：一轮无背景冷读显示，「问题」里**大部分其实是技能与工具的设计分工**，再改误伤多于修好。
-      冻结声明写在那次提交的提交信息里；正文见 [skills/dsh-plugin-debugging/SKILL.md](skills/dsh-plugin-debugging/SKILL.md)。
-      ⚠️ **本条取代了 2026-10-13 的「解冻」决定**：那条的**推理链**（插件在演化，冻结会让正文说谎）没被推翻，
-      被推翻的是**边际收益** —— 解冻之后的改动已经低于误伤成本。中文初版存档在
-      [skills/dsh-plugin-debugging/archive/2026-10-12-pure-text.md](skills/dsh-plugin-debugging/archive/2026-10-12-pure-text.md)。
 
 ## 活跃坑
 

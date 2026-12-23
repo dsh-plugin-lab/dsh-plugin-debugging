@@ -32,6 +32,33 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/dsh-user-approval@0.2.2-rc.3'
   - '@deepseek-ai/dsh-util-crypto@0.2.2-rc.3'
   - '@deepseek-ai/dsh-util-values@0.2.2-rc.3'
+  # 0.4.0-alpha.1 一整棵树（2026-12-23 发布，仍在 24 小时门禁窗口内）。pnpm 的
+  # 供应链门禁在解析并集区间时会**静默跳过**刚发布的版本、退回旧的 0.3.0-rc.4；
+  # 逐条放行 0.4 树，默认门禁才会真的选 0.4.0-alpha.1。
+  - '@deepseek-ai/dsh-agent@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-brand@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-client-locale@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-client-ui-plugin-manager@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-client-ui-primitives@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-client-ui-renderer@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-client-ui-slots@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-error@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-llm@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-scope@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-session-data@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-session-projection@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-session@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-skill@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-system-prompt@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-timeout@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-tools@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-typert-protocol@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-user-approval@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-util-crypto@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-util-values@0.4.0-alpha.1'
+  - '@deepseek-ai/cordis@4.2.2-alpha.3'
+  - '@deepseek-ai/cosmokit@1.10.2-alpha.3'
+  - '@deepseek-ai/schemastery@3.20.2-alpha.3'
 
 # 字段是 `allowBuilds`（pnpm 11 的形状），**不是** package.json 里的 `pnpm.onlyBuiltDependencies`
 # —— 后者在本版被忽略、只打印一条警告，装了等于没装（实测：`ERR_PNPM_IGNORED_BUILDS` 直接让 install 失败）。

@@ -903,7 +903,7 @@ interface ToolResult { content: ContentBlock[]; isError: boolean; meta?: JsonVal
 | **输出三层** | L1 判定 / L2 事实 / L3 指路（`nextStep` 两分支） | §3.1 + `src/lib/render.ts` |
 | **描述四段骨架** | 做什么 / 什么时候用我 / 边界 / 代价，段序不许换 | §2.1 + B20a / B20b |
 | **工具清单** | 四类角色的划分见 §1；**具体有哪几个、叫什么，真源是注册处**（本文不抄清单、也不抄个数）；**名字闭集由 B9 钉住** | `src/tools/index.ts` 注册处 |
-| **技能半边** | `SKILL.md` 是运行时载荷；冻结状态与「干预」一节的覆盖见 §9.3 | 冻结真源 = 根 [AGENTS.md](../AGENTS.md) 待办（本文不复述） |
+| **技能半边** | `SKILL.md` 是运行时载荷；冻结状态与「干预」一节的覆盖见 §9.3 | 冻结真源 = [.agents/notes/2026-10-15-completed-items-evidence.md](../.agents/notes/2026-10-15-completed-items-evidence.md) §8（本文不复述） |
 | **超时预算** | 工具**只声明工作量档**（`quick` / `schemaDump`），预算收在 `src/lib/timeouts.ts` 的**唯一映射点**；工具里不许有毫秒字面量 | `test/tools/timeout-budgets.test.ts`（**扫源码**） |
 | **只读纪律** | 是**机器判据**：B10（杀进程 / fs 写入 / **写宿主数据路径** / 安装面，作用域**整个 `src/**`**）+ B15（写侧窄作用域、更严记号） | §10.3 与 `test/redlines.test.ts` |
 | **大 `audit` 的去处** | `spillStore` 可达性**已实测**（§5.1）；但它**不跨重启**（每进程临时目录 + 启动清扫）⇒ 只适合「这次会话里的大 `audit`」 | §5 / §5.1 |
@@ -923,7 +923,7 @@ interface ToolResult { content: ContentBlock[]; isError: boolean; meta?: JsonVal
 ### 9.3 连带同步点（改上面任何一项都要同批看）
 
 - **`SKILL.md`**：它是**运行时载荷**，不是文档；状态**已冻结**（2026-10-13 拍板解冻、**2026-10-15 拍板收回**）。
-  冻结的理由、取代关系与连带机制都以根 [AGENTS.md](../AGENTS.md) 待办那一条为真源，本文不复述。
+  冻结的理由、取代关系与连带机制以 [.agents/notes/2026-10-15-completed-items-evidence.md](../.agents/notes/2026-10-15-completed-items-evidence.md) §8 为真源，本文不复述。
   ⚠️ **冻结不等于正文永远正确**：B12 只查 frontmatter 与正文长度、B9 只钉工具名闭集，两条都**抓不到正文里不带工具名的假话**（例：一句「本插件不提供 X」）—— 正文真要动时，那只能靠人工通读。
 - **两份门面**（[README.md](../README.md) / [README_zh.md](../README_zh.md)）：配置表、工具清单、只读纪律的措辞**成对改**。
 - **载体这一维（闸④ / 拒绝码）**：拒绝码闭集在 §6.1 那张表与 `src/lib/restart.ts` 的 `RefusalCode`；**模型可见的措辞**在 `src/tools/dsh_restart.ts` 的 `RESTART_DESCRIPTION` 与 `src/lib/carrier.ts` 的 `relaunchRefusalFor`；宿主事实在 [HOST-CONTRACTS.md](HOST-CONTRACTS.md) §2.7；两份门面的 `dsh_restart` 那一节与平台支持那一节也引用了它。**改任一处都要同批看其余几处。**
