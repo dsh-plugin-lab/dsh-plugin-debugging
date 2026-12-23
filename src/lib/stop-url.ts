@@ -12,7 +12,7 @@
  * | 0.2.2 | `connection.authenticatedUrl(root)` | 那时事件还不存在，方法**是**当时唯一的路 |
  *
  * 两条线**互斥**：0.2.2 的 `entry-url` 零命中，0.2.3 的 `authenticatedUrl` 零命中（实测见
- * [docs/HOST-CONTRACTS.md](../../docs/HOST-CONTRACTS.md) 的 C33）。所以两个来源都要在，
+ * [docs/HOST-CONTRACTS.md](../../docs/HOST-CONTRACTS.md) §2.8 的 U1–U3）。所以两个来源都要在，
  * 且**老来源的产物也过同一把尺子** —— 不是为兼容多写一段，是两条都变严谨。
  *
  * ## 为什么是文件通道（而不是把地址塞进参数）

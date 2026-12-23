@@ -113,3 +113,12 @@ macOS 走 `lsof` → `netstat`；方案表在 [src/lib/ports.ts](../../src/lib/p
 
 ① `resolvedDir` 对 `link:` 包报 realpath，偏离宿主的 `packageDirFromAnchor`（只进 `audit`，不进 `key`）；
 ② 凭据存在性扫描对 `records` 段内**更深层**的同名键会判 true（需 `grant` + 同名键同时出现才触发）。
+
+## 8. `SKILL.md` 冻结（2026-10-15 拍板）
+
+✅ **已决定**：技能正文**冻在 0.4.0 那一版**，不再跟着插件演化；冻结声明写在那次提交的提交信息里，
+正文见 [skills/dsh-plugin-debugging/SKILL.md](../../skills/dsh-plugin-debugging/SKILL.md)。
+中文初版存档在 [skills/dsh-plugin-debugging/archive/2026-10-12-pure-text.md](../../skills/dsh-plugin-debugging/archive/2026-10-12-pure-text.md)。
+⚠️ **本条取代了 2026-10-13 的「解冻」决定**：那条的推理链（插件在演化，冻结会让正文说谎）没被推翻，
+被推翻的是**边际收益** —— 解冻之后的改动已经低于误伤成本。冻结期仍然有效的红线是 B12 / B12b
+（[docs/SHAPE.md](../../docs/SHAPE.md) §9.3）；冻结状态的真源是本节（2026-12-23 从根 [AGENTS.md](../../AGENTS.md) 的待办移来）。

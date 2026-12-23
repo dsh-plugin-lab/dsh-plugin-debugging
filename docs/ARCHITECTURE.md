@@ -12,7 +12,7 @@
 ## 1. 定位与边界
 
 把一个排障知识本体（`skills/dsh-plugin-debugging/SKILL.md`，随包分发）里**可机械判定**的部分做成工具。
-技能正文**已冻结**：维护者 2026-10-15 拍板，正文冻在 0.4.0 那一版，不再跟着插件演化。**这取代了 2026-10-13 的「解冻」决定** —— 被推翻的不是它的推理链（插件在演化、冻结会让正文说谎），而是边际收益：解冻之后的改动已低于误伤成本。冻结声明写在那次提交的提交信息里；拍板记录与连带同步点见根 [AGENTS.md](../AGENTS.md) 的待办。
+技能正文**已冻结**：维护者 2026-10-15 拍板，正文冻在 0.4.0 那一版，不再跟着插件演化。**这取代了 2026-10-13 的「解冻」决定** —— 被推翻的不是它的推理链（插件在演化、冻结会让正文说谎），而是边际收益：解冻之后的改动已低于误伤成本。冻结声明写在那次提交的提交信息里；拍板记录与连带同步点见 [.agents/notes/2026-10-15-completed-items-evidence.md](../.agents/notes/2026-10-15-completed-items-evidence.md) 与 [SHAPE.md](SHAPE.md) §9.3。
 
 **能力面 = 1 个技能 + 一组工具**（**只读** / **写侧** / **派生**三类角色；各类各几个**不在这里写** —— 那份清单会漂，见下一行）。
 ⚠️ **工具清单的真源是注册处**（`src/tools/index.ts`），红线 **B9** 钉住名字闭集 —— 本文 §5 的表是**解释**，不是清单的真源；加工具要同批改注册处、README×2、技能正文与 B9 词表。**所以本文刻意不写工具个数**：写一个数就得每加一个工具回来改一次，而漏改的那次就是一句假话（本仓因为「红线只到 B22」写错过一次）。
@@ -189,12 +189,12 @@ profile 名只能从 env `DSH_PROFILE` / `DSH_PROFILE_DIR` 读：**`--profile` �
 
 配置项的名称、默认值与取值语义由 **README×2 的配置表**呈现（成对件）；**默认值的真源是 `src/config.ts` 与 `src/lib/timeouts.ts`** —— 表与代码不一致时，代码才算数。
 
-## 7. 宿主兼容性：真正的门是 peer，不是 engines
+## 7. 宿主兼容性：`engines.dsh` 是门，peer 只在它缺席时兜底
 
-- 兼容性判定读 **`peerDependencies`**，且带 `includePrerelease`。
-- **`engines.dsh` 没有任何读取者** —— 只写 `engines` 等于没有约束。
+- 包自己声明了 **`engines.dsh`** 时，**它单独决定兼容性**：`@deepseek-ai/dsh-*` 的 `peerDependencies` 范围被忽略；只有声明缺席才回退读 peer（自 0.2.1-alpha.4 起；更早的版本相反，见 [AGENTS.md](../AGENTS.md) 活跃坑 1 与 [.agents/notes/2026-10-12-host-compatibility-gate-is-peer-not-engines.md](../.agents/notes/2026-10-12-host-compatibility-gate-is-peer-not-engines.md)）。
+- 宿主侧判 `engines.dsh` 用 `semver.satisfies(v, range, { includePrerelease: true })`（`dsh-app-boot`）；npm 的 peer 解析则严格得多（预发布只认同元组）—— 同一份声明可能给出两个结论，所以区间写成显式带上下界的族并集（见 `package.json` 与红线 `PROMISED_FAMILIES`）。
 - 失败是**静默**的：profile 加载路径把兼容性错误 `catch` 进 `skippedBundles`，进程照常启动、插件像没装一样消失。`dsh plugin add` 那条路才是硬失败。
-- ⇒ `engines.dsh` 与每个 `@deepseek-ai/dsh-*` 的 peer **必须同值**，改一处就得改另一处（红线 A1/A2 断言这两条；改依赖范围时 peer 与 dev 也必须同批改）。
+- ⇒ `engines.dsh` 与每个 `@deepseek-ai/dsh-*` 的 peer 与 dev **必须逐字同值**，改一处就得改三处（红线 A1/A2 断言；`@deepseek-ai/cordis` / `@deepseek-ai/schemastery` 等非 `dsh-` 官方包是**有意的例外**：peer 写并集、dev 钉最新族，理由写在红线 A1 旁）。
 
 ## 8. 测试策略
 
@@ -224,6 +224,6 @@ profile 名只能从 env `DSH_PROFILE` / `DSH_PROFILE_DIR` 读：**`--profile` �
 **宿主侧「核过 / 还没核」的清单在 [HOST-CONTRACTS.md](HOST-CONTRACTS.md) §5**（那是同一种事实，只住一处）。本文件只留**不是宿主事实、而是产品 / 产物层面**的待验项：
 
 - **S3 / S4 的执行**：脚本已入库（见 §8），**结果无记录** —— 下次发布前现跑。
-- **`dsh_restart` 的闭环分两段，等级与判据在 [AGENTS.md](../AGENTS.md) 的待办里**（要真起服务、要空闲端口，理由见 [test/integration/README.md](../test/integration/README.md) §0）。
+- **`dsh_restart` 的闭环分两段，等级与判据在 [HOST-CONTRACTS.md](HOST-CONTRACTS.md) §2.4.1**（要真起服务、要空闲端口，理由见 [test/integration/README.md](../test/integration/README.md) §0）。
   边界只记一句：**「marker 被真消费」`[已实测]`，「重启后立刻恢复」那个时序 `[无法判定]`** —— 在后者成立之前，**不许把它写成「闭环全部跑通」**（含本文件上表那两行）。
 - **`SkillReport.scoped` 的真机可观测性**：见 §3.1 末尾那条。
