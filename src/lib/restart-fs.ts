@@ -41,6 +41,8 @@
  *
  * 结论：**省略 `expected` 就是「无条件 create-or-overwrite」**（与 `dsh-fs` 的 `types.d.ts`
  * 原话一致：「Omitting the intent from `writeText` means unconditional create-or-overwrite」）。
+ * `0.4.1-alpha.1` 起第三参是必填 `FsWriteOptions`（`{ createMode, expected? }`）：本层写
+ * `$DSH_HOME/<包名>/` 下的私有文件，固定请求 `createMode: 0o600`，仍省略 `expected`。
  * `FS_NOT_OBSERVED` 只会由**显式传了 `createIfAbsent`** 的一方引来 —— 那个 intent 是
  * `dsh-tool-fs` 经 `fs/write-intent` waterfall 算出来的；**本插件直接调 `ctx.fs`，不走那条路**。
  * ⇒ marker 的改写（含「消费」那次）天然是幂等的，**不需要预先读一次**。
@@ -85,14 +87,22 @@ export interface HostFsLike {
   resolve(path: string): Promise<unknown>
   /** 读整个文本文件；不存在时抛 `FS_NOT_FOUND`。 */
   readText(target: unknown, signal?: AbortSignal): Promise<string>
-  /** 原子写；`sandboxPolicy` 是**每次调用**的沙箱档位。 */
+  /** 原子写；第三参必填，`sandboxPolicy` 是**每次调用**的沙箱档位。 */
   writeText(
     target: unknown,
     content: string,
-    expected?: unknown,
+    options: FsWriteOptions,
     signal?: AbortSignal,
     sandboxPolicy?: unknown,
   ): Promise<unknown>
+}
+
+/** 宿主 `writeText` 的写选项（与 `dsh-fs` 的 `FsWriteOptions` 同形）。 */
+export interface FsWriteOptions {
+  /** 新建文件的 POSIX 权限位；本层写私有文件，固定请求 `0o600`。 */
+  createMode: number
+  /** 省略 = 无条件 create-or-overwrite。 */
+  expected?: unknown
 }
 
 /** 本层需要的上下文面（`ctx.get` 在单测替身里可能不存在）。 */
@@ -228,7 +238,8 @@ export function createRestartFsPort(ctx: ContextLike, options: RestartFsOptions 
    * 写一个文件。
    *
    * 两点是有意的：
-   * ① **不传 `expected`** ⇒ 宿主的语义是「无条件 create-or-overwrite」（实测：同一个路径
+   * ① 传 `createMode: 0o600`（本层只写私有文件），**不传 `expected`** ⇒ 宿主的语义是
+   *    「无条件 create-or-overwrite」（实测：同一个路径
    *    第二次写回的是 `operation: 'update'`，**不抛**）。marker 的改写（含「消费」那次）
    *    因此天然幂等，**不需要预先读一次**。
    * ② 万一后端**要求先观察过**（只有显式 `createIfAbsent` 才会引来 `FS_NOT_OBSERVED`），
@@ -241,12 +252,12 @@ export function createRestartFsPort(ctx: ContextLike, options: RestartFsOptions 
     }
     const target = await fs.resolve(path)
     try {
-      await fs.writeText(target, text, undefined, undefined, options.sandboxPolicy)
+      await fs.writeText(target, text, { createMode: 0o600 }, undefined, options.sandboxPolicy)
     } catch (error) {
       if (errorCodeOf(error) !== FS_NOT_OBSERVED) throw error
       // 读一次（= 记下观察），再重试。读失败就让它抛：那是更真实的障碍。
       await fs.readText(target)
-      await fs.writeText(target, text, undefined, undefined, options.sandboxPolicy)
+      await fs.writeText(target, text, { createMode: 0o600 }, undefined, options.sandboxPolicy)
     }
   }
 
