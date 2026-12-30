@@ -20,6 +20,7 @@ import {
   hostFsUnavailableReason,
   type ContextLike,
   type HostFsLike,
+  type FsWriteOptions,
 } from '../../src/lib/restart-fs.ts'
 import {
   consumeRestartMarker,
@@ -87,12 +88,33 @@ function makeHostFs(
       const code = options.readErrors?.[path] ?? 'FS_NOT_FOUND'
       throw Object.assign(new Error(`cannot read "${path}"`), { code })
     },
-    writeText: async (target, content, expected, signal, sandboxPolicy) => {
+    writeText: async (target, content, writeOptions, signal, sandboxPolicy) => {
       const path = key(target)
       calls.push({
         method: 'writeText',
-        args: [path, content, expected, signal, sandboxPolicy],
+        args: [path, content, writeOptions, signal, sandboxPolicy],
       })
+      const candidate: unknown = writeOptions
+      const record =
+        typeof candidate === 'object' && candidate !== null
+          ? (candidate as Record<string, unknown>)
+          : undefined
+      const keys = record === undefined ? [] : Object.keys(record)
+      if (
+        record === undefined ||
+        typeof record['createMode'] !== 'number' ||
+        !Number.isInteger(record['createMode']) ||
+        record['createMode'] < 0 ||
+        record['createMode'] > 0o777 ||
+        keys.some((key) => key !== 'createMode' && key !== 'expected')
+      ) {
+        throw Object.assign(
+          new Error(
+            `cannot write "${path}": set createMode to an integer from 0o000 through 0o777 and put the write guard in options.expected`,
+          ),
+          { code: 'FS_INVALID_ARGUMENT' },
+        )
+      }
       // 「要求先观察」的后端：头一次（或每一次）拒写。
       const demandsObservation =
         options.alwaysNotObserved === true || options.notObserved?.includes(path) === true
@@ -280,8 +302,11 @@ describe('lib/restart-fs · FS_NOT_OBSERVED：读一次再重试，重试仍失�
     expect(reads, '没有先读一次 —— FS_NOT_OBSERVED 没被处理').toHaveLength(1)
     expect(writes, '没有重试写').toHaveLength(2)
     expect(host.store.get(path)).toBe('new')
-    // 本层传的 expected 始终是 undefined（无条件覆盖，不引 createIfAbsent）。
-    expect(writes.every((call) => call.args[2] === undefined)).toBe(true)
+    // 0.4.1-alpha.1 起第三参是必填 FsWriteOptions；本层固定私有文件模式和省略 expected。
+    expect(writes.map((call) => call.args[2])).toEqual([
+      { createMode: 0o600 },
+      { createMode: 0o600 },
+    ])
   })
 
   it('读也救不了 ⇒ **原样抛出**，绝不静默当成写成功', async () => {
@@ -295,6 +320,34 @@ describe('lib/restart-fs · FS_NOT_OBSERVED：读一次再重试，重试仍失�
     )
     // 根因事实：内容**没被改写**（不是「没报错所以成功」）。
     expect(host.store.get(path)).toBe('old')
+  })
+})
+
+describe('lib/restart-fs · FsWriteOptions：旧第三参形态必须失败', () => {
+  it('替身拒绝 undefined 与旧 guard（钉住 0.4.1-alpha.1 的 FS_INVALID_ARGUMENT 契约）', async () => {
+    const host = makeHostFs()
+    const target = { targetKey: 'C:/dsh-home/dsh-plugin-debugging/restart/marker.json' }
+
+    await expect(
+      host.service.writeText(target, 'body', undefined as unknown as FsWriteOptions),
+    ).rejects.toMatchObject({ code: 'FS_INVALID_ARGUMENT' })
+    await expect(
+      host.service.writeText(target, 'body', {
+        kind: 'createIfAbsent',
+      } as unknown as FsWriteOptions),
+    ).rejects.toMatchObject({ code: 'FS_INVALID_ARGUMENT' })
+  })
+
+  it('生产端口写入必带 createMode=0o600，且不传 expected', async () => {
+    const host = makeHostFs()
+    const port = createRestartFsPort(ctxWith(host.service))
+
+    await port.write('C:/dsh-home/dsh-plugin-debugging/cookies/a.cookie', 'body')
+
+    const write = host.calls.find((call) => call.method === 'writeText')
+    expect(write, '一次 writeText 都没发生 —— 替身没接上').toBeDefined()
+    expect(write?.args[2]).toEqual({ createMode: 0o600 })
+    expect(Object.hasOwn(write?.args[2] as object, 'expected')).toBe(false)
   })
 })
 
